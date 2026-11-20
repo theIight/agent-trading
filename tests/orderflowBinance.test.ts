@@ -22,7 +22,7 @@ import {
   volumeProfile,
   type SpotCandle,
 } from '../apps/server/src/orderflow/calc.ts';
-import { BookCollector, depthSnapshotUrl, streamEndpoints } from '../apps/server/src/orderflow/collector.ts';
+import { BOOK_RANGE_SQL, BookCollector, depthSnapshotUrl, streamEndpoints } from '../apps/server/src/orderflow/collector.ts';
 import { BinanceOrderflow, parseSpotKline, sizeUnit, venueLabel } from '../apps/server/src/orderflow/binanceOrderflow.ts';
 import { formatOrderflowForAgent } from '../apps/server/src/orderflow/format.ts';
 import { validateBinanceOrderflow } from '../apps/server/src/validate/orderflow.ts';
@@ -262,6 +262,24 @@ describe('BookCollector', () => {
       db.prepare('INSERT INTO book_samples (symbol, t, data) VALUES (?, ?, ?)').run('BTCUSDT', t, JSON.stringify({ t, mid: 1, bids: [], asks: [] }));
     }
     expect(col.samples(0, 2000).map(s => s.t)).toEqual([1000, 1010]);
+  });
+
+  it('status() trả since / lastSampleAt / historyMin theo symbol, không lẫn symbol khác', () => {
+    const db = openDb(':memory:');
+    const col = new BookCollector({ symbol: 'BTCUSDT', bucket: 10, sampleSec: 10, retainH: 24, resyncMin: 30, bigTradeQty: 2, db });
+    expect(col.status()).toMatchObject({ since: null, lastSampleAt: null, historyMin: 0 });
+    const ins = db.prepare('INSERT INTO book_samples (symbol, t, data) VALUES (?, ?, ?)');
+    for (const t of [600, 1200, 4200]) ins.run('BTCUSDT', t, JSON.stringify({ t, mid: 1, bids: [], asks: [] }));
+    ins.run('ETHUSDT', 10, '{}');
+    ins.run('ETHUSDT', 99999, '{}');
+    expect(col.status()).toMatchObject({ since: 600, lastSampleAt: 4200, historyMin: 60 });
+  });
+
+  it('truy vấn khoảng mẫu dùng index (SEARCH), không quét bảng (SCAN) — tránh chặn event loop', () => {
+    const db = openDb(':memory:');
+    const plan = (db.prepare(`EXPLAIN QUERY PLAN ${BOOK_RANGE_SQL}`).all('BTCUSDT', 'BTCUSDT') as { detail: string }[]).map(r => r.detail);
+    expect(plan.filter(d => d.includes('book_samples') && d.includes('SEARCH')).length).toBe(2);
+    expect(plan.some(d => d.includes('SCAN book_samples'))).toBe(false);
   });
 });
 
