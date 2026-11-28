@@ -1,5 +1,6 @@
 import { parentPort, workerData } from 'node:worker_threads';
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
+import { openReadonlyDb } from '../db/index.ts';
 import { BinanceOrderflow, type LiveComputeRequest, type OrderflowSource, type OrderflowSourceRef } from './binanceOrderflow.ts';
 import { BookCollector } from './collector.ts';
 
@@ -9,6 +10,8 @@ import { BookCollector } from './collector.ts';
 
 export interface LiveWorkerData {
   dbPath: string;
+  /** DB order flow (ATTACH); mặc định `orderflow.db` cạnh `dbPath`. */
+  orderflowDbPath?: string;
   symbols: string[];
   sources: Record<string, OrderflowSourceRef>;
   buckets: Record<string, number>;
@@ -34,7 +37,7 @@ export function createReadonlyOrderflow(cfg: LiveWorkerData, db: Database.Databa
 
 if (parentPort) {
   const cfg = workerData as LiveWorkerData;
-  const db = new Database(cfg.dbPath, { readonly: true, fileMustExist: true });
+  const db = openReadonlyDb(cfg.dbPath, cfg.orderflowDbPath);
   const orderflow = createReadonlyOrderflow(cfg, db);
   const port = parentPort;
   port.on('message', (m: LiveWorkerRequest) => {

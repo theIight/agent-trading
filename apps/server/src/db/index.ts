@@ -4,7 +4,7 @@ import Database from 'better-sqlite3';
 
 export type Db = Database.Database;
 
-const MIGRATIONS: string[] = [
+const MAIN_MIGRATIONS: string[] = [
   `CREATE TABLE IF NOT EXISTS klines (
      symbol TEXT NOT NULL,
      tf TEXT NOT NULL,
@@ -28,46 +28,6 @@ const MIGRATIONS: string[] = [
      error TEXT
    );`,
   `CREATE INDEX IF NOT EXISTS idx_analyses_symbol ON analyses(symbol, created_at DESC);`,
-  // Order flow Binance: mẫu sổ lệnh gom theo bucket (JSON) + lệnh khớp lớn.
-  `CREATE TABLE IF NOT EXISTS book_samples (
-     symbol TEXT NOT NULL,
-     t INTEGER NOT NULL,
-     data TEXT NOT NULL,
-     PRIMARY KEY (symbol, t)
-   ) WITHOUT ROWID;`,
-  `CREATE TABLE IF NOT EXISTS big_trades (
-     symbol TEXT NOT NULL,
-     t INTEGER NOT NULL,
-     price REAL NOT NULL,
-     qty REAL NOT NULL,
-     side TEXT NOT NULL
-   );`,
-  `CREATE INDEX IF NOT EXISTS idx_big_trades ON big_trades(symbol, t);`,
-  // Thanh lý thật (đã gộp theo giây/sàn/phía) + open interest 5 phút cho heatmap thanh lý ước tính.
-  `CREATE TABLE IF NOT EXISTS liquidations (
-     symbol TEXT NOT NULL,
-     venue TEXT NOT NULL,
-     t INTEGER NOT NULL,
-     side TEXT NOT NULL,
-     price REAL NOT NULL,
-     qty REAL NOT NULL
-   );`,
-  `CREATE INDEX IF NOT EXISTS idx_liquidations ON liquidations(symbol, t);`,
-  `CREATE TABLE IF NOT EXISTS open_interest (
-     symbol TEXT NOT NULL,
-     t INTEGER NOT NULL,
-     oi REAL NOT NULL,
-     PRIMARY KEY (symbol, t)
-   ) WITHOUT ROWID;`,
-  // Volume nến đã đóng từng sàn (volume gộp).
-  `CREATE TABLE IF NOT EXISTS venue_volume (
-     symbol TEXT NOT NULL,
-     venue TEXT NOT NULL,
-     tf TEXT NOT NULL,
-     t INTEGER NOT NULL,
-     volume REAL NOT NULL,
-     PRIMARY KEY (symbol, venue, tf, t)
-   ) WITHOUT ROWID;`,
   // Alert chạm vùng entry của setup (crypto). Thời gian: unix giây.
   `CREATE TABLE IF NOT EXISTS price_alerts (
      id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -202,11 +162,87 @@ const MIGRATIONS: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_auto_deferred_status ON auto_deferred(status, not_before);`,
 ];
 
-export function openDb(dbPath: string): Db {
-  if (dbPath !== ':memory:') fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
+// Dữ liệu order flow tạm thời (giữ vài chục giờ, ghi liên tục) nằm ở file riêng, gắn vào kết nối chính bằng
+// `ATTACH ... AS of`. Truy vấn không ghi schema: SQLite tìm bảng ở main → temp → of, nên code đọc/ghi không đổi.
+// Nhờ vậy DB chính nhỏ, sao lưu được; file order flow dùng auto_vacuum INCREMENTAL để không phình sau khi xoá theo hạn.
+export const ORDERFLOW_SCHEMA = 'of';
+export const ORDERFLOW_TABLES = ['book_samples', 'big_trades', 'liquidations', 'open_interest', 'venue_volume'] as const;
+
+const ORDERFLOW_MIGRATIONS: string[] = [
+  // Order flow Binance: mẫu sổ lệnh gom theo bucket (BLOB `sampleCodec`) + lệnh khớp lớn.
+  // Bảng rowid (không WITHOUT ROWID): blob 1–3KB nằm gọn trong trang; WITHOUT ROWID chỉ giữ ~1KB/dòng trong trang,
+  // phần còn lại tràn sang overflow page lấp dở → file to gấp đôi dữ liệu (đo 2026-11-28: 569MB vs 310MB).
+  `CREATE TABLE IF NOT EXISTS of.book_samples (
+     symbol TEXT NOT NULL,
+     t INTEGER NOT NULL,
+     data BLOB NOT NULL,
+     PRIMARY KEY (symbol, t)
+   );`,
+  `CREATE TABLE IF NOT EXISTS of.big_trades (
+     symbol TEXT NOT NULL,
+     t INTEGER NOT NULL,
+     price REAL NOT NULL,
+     qty REAL NOT NULL,
+     side TEXT NOT NULL
+   );`,
+  `CREATE INDEX IF NOT EXISTS of.idx_big_trades ON big_trades(symbol, t);`,
+  // Thanh lý thật (đã gộp theo giây/sàn/phía) + open interest 5 phút cho heatmap thanh lý ước tính.
+  `CREATE TABLE IF NOT EXISTS of.liquidations (
+     symbol TEXT NOT NULL,
+     venue TEXT NOT NULL,
+     t INTEGER NOT NULL,
+     side TEXT NOT NULL,
+     price REAL NOT NULL,
+     qty REAL NOT NULL
+   );`,
+  `CREATE INDEX IF NOT EXISTS of.idx_liquidations ON liquidations(symbol, t);`,
+  `CREATE TABLE IF NOT EXISTS of.open_interest (
+     symbol TEXT NOT NULL,
+     t INTEGER NOT NULL,
+     oi REAL NOT NULL,
+     PRIMARY KEY (symbol, t)
+   ) WITHOUT ROWID;`,
+  // Volume nến đã đóng từng sàn (volume gộp).
+  `CREATE TABLE IF NOT EXISTS of.venue_volume (
+     symbol TEXT NOT NULL,
+     venue TEXT NOT NULL,
+     tf TEXT NOT NULL,
+     t INTEGER NOT NULL,
+     volume REAL NOT NULL,
+     PRIMARY KEY (symbol, venue, tf, t)
+   ) WITHOUT ROWID;`,
+];
+
+export interface OpenDbOptions {
+  /** File DB order flow; mặc định `orderflow.db` cạnh DB chính (`:memory:` khi DB chính là `:memory:`). */
+  orderflowPath?: string;
+}
+
+/** Đường dẫn DB order flow mặc định cho một DB chính. */
+export function defaultOrderflowPath(dbPath: string): string {
+  return dbPath === ':memory:' ? ':memory:' : path.join(path.dirname(dbPath), 'orderflow.db');
+}
+
+function attachOrderflow(db: Db, orderflowPath: string): void {
+  db.prepare(`ATTACH DATABASE ? AS ${ORDERFLOW_SCHEMA}`).run(orderflowPath);
+}
+
+export function openDb(dbPath: string, opts: OpenDbOptions = {}): Db {
+  const ofPath = opts.orderflowPath ?? defaultOrderflowPath(dbPath);
+  for (const p of [dbPath, ofPath]) if (p !== ':memory:') fs.mkdirSync(path.dirname(path.resolve(p)), { recursive: true });
   const db = new Database(dbPath);
   db.pragma('journal_mode = WAL');
-  for (const sql of MIGRATIONS) db.exec(sql);
+  // WAL + NORMAL: không fsync mỗi giao dịch; mất điện chỉ có thể mất giao dịch cuối, không hỏng DB.
+  db.pragma('synchronous = NORMAL');
+  attachOrderflow(db, ofPath);
+  // page_size / auto_vacuum chỉ có hiệu lực khi file còn rỗng (trước WAL và trước khi tạo bảng); file cũ giữ nguyên.
+  // Trang 16KB: mẫu sổ lệnh 1–3KB xếp kín trang hơn trang 4KB.
+  db.pragma(`${ORDERFLOW_SCHEMA}.page_size = 16384`);
+  db.pragma(`${ORDERFLOW_SCHEMA}.auto_vacuum = INCREMENTAL`);
+  db.pragma(`${ORDERFLOW_SCHEMA}.journal_mode = WAL`);
+  db.pragma(`${ORDERFLOW_SCHEMA}.synchronous = NORMAL`);
+  for (const sql of MAIN_MIGRATIONS) db.exec(sql);
+  for (const sql of ORDERFLOW_MIGRATIONS) db.exec(sql);
   addColumnIfMissing(db, 'analyses', 'runner', 'TEXT');
   addColumnIfMissing(db, 'analyses', 'model', 'TEXT');
   addColumnIfMissing(db, 'analyses', 'bookmap', 'INTEGER');
@@ -228,6 +264,30 @@ export function openDb(dbPath: string): Db {
   addColumnIfMissing(db, 'chart_alerts', 'armed_at', 'INTEGER');
   addColumnIfMissing(db, 'chart_alerts', 'checked_until', 'INTEGER');
   return db;
+}
+
+/** Kết nối chỉ đọc (worker thread): DB chính + DB order flow (ATTACH dùng cùng cờ chỉ đọc của kết nối). */
+export function openReadonlyDb(dbPath: string, orderflowPath = defaultOrderflowPath(dbPath)): Db {
+  const db = new Database(dbPath, { readonly: true, fileMustExist: true });
+  attachOrderflow(db, orderflowPath);
+  return db;
+}
+
+/** Bảng order flow còn nằm trong DB chính (chưa chạy `scripts/orderflow-migrate.ts`) và còn dữ liệu. */
+export function legacyOrderflowTables(db: Db): string[] {
+  const names = new Set(
+    (db.prepare(`SELECT name FROM main.sqlite_master WHERE type = 'table'`).all() as { name: string }[]).map(r => r.name),
+  );
+  return ORDERFLOW_TABLES.filter(t => names.has(t) && db.prepare(`SELECT 1 FROM main.${t} LIMIT 1`).get() !== undefined);
+}
+
+/** Trả trang trống của DB order flow về hệ điều hành (từng phần, để không chặn event loop lâu). Lỗi bỏ qua. */
+export function incrementalVacuumOrderflow(db: Db, pages = 2000): void {
+  try {
+    db.pragma(`${ORDERFLOW_SCHEMA}.incremental_vacuum(${Math.max(1, Math.floor(pages))})`);
+  } catch {
+    /* DB không gắn schema order flow (vd test tự dựng) */
+  }
 }
 
 function addColumnIfMissing(db: Db, table: string, column: string, type: string): void {

@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import Database from 'better-sqlite3';
 import { afterAll, describe, expect, it } from 'vitest';
-import { openDb } from '../apps/server/src/db/index.ts';
+import { openDb, openReadonlyDb } from '../apps/server/src/db/index.ts';
+import { encodeSample } from '../apps/server/src/orderflow/sampleCodec.ts';
 import { BinanceOrderflow, type LiveComputeRequest, type OrderflowSource } from '../apps/server/src/orderflow/binanceOrderflow.ts';
 import type { SpotCandle } from '../apps/server/src/orderflow/calc.ts';
 import type { BookSample } from '../apps/server/src/orderflow/localBook.ts';
@@ -31,7 +31,8 @@ function seededDb(): { dbPath: string; close: () => void } {
   const dbPath = path.join(tmp, 'app.db');
   const db = openDb(dbPath);
   const ins = db.prepare('INSERT INTO book_samples (symbol, t, data) VALUES (?, ?, ?)');
-  for (const s of samples) ins.run('BTCUSDT', s.t, JSON.stringify(s));
+  // Lẫn mẫu cũ (TEXT JSON) và mẫu mới (BLOB v2).
+  for (const [i, s] of samples.entries()) ins.run('BTCUSDT', s.t, i % 2 ? encodeSample(s) : JSON.stringify(s));
   return { dbPath, close: () => db.close() };
 }
 
@@ -43,7 +44,7 @@ describe('worker order flow live', () => {
   it('worker thread trả đúng kết quả như tính tại chỗ (cùng dữ liệu SQLite)', async () => {
     const { dbPath, close } = seededDb();
     const cfg = cfgFor(dbPath);
-    const local = createReadonlyOrderflow(cfg, new Database(dbPath, { readonly: true })).computeLive(req);
+    const local = createReadonlyOrderflow(cfg, openReadonlyDb(dbPath)).computeLive(req);
     expect(local.segments.length).toBeGreaterThan(0);
     const client = new LiveWorkerClient({ data: cfg, execArgv: ['--import', 'tsx'], timeoutMs: 30_000 });
     try {

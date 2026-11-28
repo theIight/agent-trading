@@ -103,6 +103,8 @@ export const config = {
   host: process.env.HOST ?? '127.0.0.1',
   port: int('PORT', 8787),
   dbPath: process.env.DB_PATH ?? './data/app.db',
+  /** DB order flow tạm thời (sổ lệnh, lệnh khớp lớn, thanh lý, OI, volume từng sàn), gắn vào DB chính bằng ATTACH. */
+  orderflowDbPath: process.env.ORDERFLOW_DB_PATH ?? './data/orderflow.db',
   marketProvider: process.env.MARKET_PROVIDER ?? 'binance-futures',
   defaultSymbol: process.env.DEFAULT_SYMBOL ?? 'BTCUSDT',
   defaultTf: (isTimeframe(defaultTf) ? defaultTf : '4h') as Timeframe,
@@ -243,6 +245,14 @@ export const config = {
   autoscanMaxDistPct: num('AUTOSCAN_MAX_DIST_PCT', 12),
   /** Hết hạn mức mà không đọc được giờ mở lại → tạm dừng lane bấy nhiêu phút. */
   autoscanLimitPauseMin: Math.max(1, int('AUTOSCAN_LIMIT_PAUSE_MIN', 60)),
+  /** Sao lưu DB chính mỗi ngày (`data/backups/app-YYYYMMDD.db`); `0` = tắt. */
+  dbBackup: process.env.DB_BACKUP !== '0',
+  /** Giờ sao lưu (UTC, HH:MM): 20:00 = 03:00 giờ VN. */
+  dbBackupTimeUtc: process.env.DB_BACKUP_TIME_UTC ?? '20:00',
+  /** Số bản sao lưu giữ lại. */
+  dbBackupKeep: Math.max(1, int('DB_BACKUP_KEEP', 7)),
+  /** Xoá file tạm của phân tích đã xong (`data/screenshots`) sau bấy nhiêu giờ; `0` = không xoá. */
+  screenshotRetainH: Math.max(0, num('SCREENSHOT_RETAIN_H', 24)),
   /** Cache klines trong bộ nhớ (ms) để tránh gọi Binance liên tục. */
   klineMemoryTtlMs: int('KLINE_MEMORY_TTL_MS', 5_000),
 };
