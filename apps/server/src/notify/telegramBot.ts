@@ -18,7 +18,7 @@ export interface BotService {
   start(input: { symbol: string; primaryTf: string; contextTfs: string[]; runner?: string; model?: string }): AnalysisRecord;
   cancel(id: string): boolean;
   subscribe(listener: (e: ProgressEvent) => void): () => void;
-  queueSnapshot(): { running: string | null; queued: string[] };
+  queueSnapshot(): { running: string[]; queued: string[] };
 }
 
 export interface BotRepo {
@@ -234,14 +234,15 @@ export class TelegramBot {
     const r = this.opts.repo.get(id);
     if (!r) return `#${id.slice(0, 8)}`;
     const mine = this.routes.has(id) ? ' (bot)' : '';
-    return `${escapeHtml(r.symbol)} · ${escapeHtml(r.primaryTf)}${mine} #${id.slice(0, 8)}`;
+    const who = r.auto ? ` · 🤖 ${escapeHtml(r.auto.laneId)}` : r.runner ? ` · ${escapeHtml(r.runner)}` : '';
+    return `${escapeHtml(r.symbol)} · ${escapeHtml(r.primaryTf)}${who}${mine} #${id.slice(0, 8)}`;
   }
 
   private status(origin: Origin): Promise<void> {
     const q = this.opts.service.queueSnapshot();
-    if (!q.running && !q.queued.length) return this.reply(origin, 'Không có phân tích nào đang chạy.');
+    if (!q.running.length && !q.queued.length) return this.reply(origin, 'Không có phân tích nào đang chạy.');
     const lines = [];
-    if (q.running) lines.push(`▶️ Đang chạy: ${this.describe(q.running)}`);
+    for (const id of q.running) lines.push(`▶️ Đang chạy: ${this.describe(id)}`);
     q.queued.forEach((id, i) => lines.push(`${i + 1}. Chờ: ${this.describe(id)}`));
     return this.reply(origin, lines.join('\n'));
   }

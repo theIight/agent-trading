@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { describeChartAlert, type ChartAlert } from '@wca/shared';
 import type { ChartController } from '../chart/ChartController.ts';
 import { clampMenuPosition } from '../chart/copyPrice.ts';
 import { useChartAlertsStore } from '../store/useChartAlertsStore.ts';
@@ -15,6 +16,10 @@ interface MenuState {
   y: number;
   price: string;
   close: string | null;
+  /** Chuột phải đúng line alert → menu riêng của alert. */
+  alert: ChartAlert | null;
+  last: number | null;
+  precision: number;
 }
 
 /** Ghi clipboard; ngoài secure context (mở qua IP LAN) dùng execCommand dự phòng. */
@@ -36,7 +41,7 @@ async function writeClipboard(text: string): Promise<void> {
 
 /** Menu chuột phải trên chart: copy giá tại con trỏ / giá đóng nến dưới con trỏ. */
 export function ChartContextMenu({ containerRef, controllerRef, resetKey }: Props) {
-  const { alerts, openDialog, removeAlert } = useChartAlertsStore();
+  const { openDialog, removeAlert } = useChartAlertsStore();
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const [toast, setToast] = useState<{ text: string; error: boolean } | null>(null);
@@ -50,9 +55,10 @@ export function ChartContextMenu({ containerRef, controllerRef, resetKey }: Prop
       const rect = el.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
-      const at = controllerRef.current?.priceAt(x, y) ?? null;
+      const ctrl = controllerRef.current;
+      const at = ctrl?.priceAt(x, y) ?? null;
       setPos(null);
-      setMenu(at ? { x, y, ...at } : null);
+      setMenu(ctrl && at ? { x, y, ...at, alert: ctrl.alertAt(x, y), last: ctrl.lastPrice(), precision: ctrl.getPrecision() } : null);
     };
     el.addEventListener('contextmenu', onContext);
     return () => el.removeEventListener('contextmenu', onContext);
@@ -106,10 +112,17 @@ export function ChartContextMenu({ containerRef, controllerRef, resetKey }: Prop
     }
   };
 
-  const currentPrice = menu ? parseFloat(menu.price) : 0;
-  const nearAlert = menu
-    ? alerts.find(a => a.status === 'ACTIVE' && Math.abs(a.price - currentPrice) / currentPrice < 0.01)
-    : undefined;
+  const deleteAlert = async (alert: ChartAlert) => {
+    setMenu(null);
+    try {
+      await removeAlert(alert.id);
+      setToast({ text: `Đã xoá alert giá ${alert.price}`, error: false });
+    } catch (err) {
+      setToast({ text: `Lỗi xoá alert: ${(err as Error).message}`, error: true });
+    }
+  };
+
+  const desc = menu?.alert ? describeChartAlert(menu.alert, { lastPrice: menu.last, precision: menu.precision }) : null;
 
   return (
     <>
@@ -121,37 +134,42 @@ export function ChartContextMenu({ containerRef, controllerRef, resetKey }: Prop
           style={{ left: pos?.left ?? menu.x, top: pos?.top ?? menu.y, visibility: pos ? 'visible' : 'hidden' }}
           onContextMenu={e => e.preventDefault()}
         >
-          <button type="button" role="menuitem" onClick={() => void copy(menu.price)}>
-            Copy giá <b>{menu.price}</b>
-          </button>
-          {menu.close !== null && (
-            <button type="button" role="menuitem" onClick={() => void copy(menu.close!)}>
-              Copy giá đóng <b>{menu.close}</b>
-            </button>
-          )}
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setMenu(null);
-              openDialog(parseFloat(menu.price));
-            }}
-          >
-            🔔 Đặt alert giá <b>{menu.price}</b>
-          </button>
-          {nearAlert && (
-            <button
-              type="button"
-              role="menuitem"
-              className="menu-danger"
-              onClick={() => {
-                setMenu(null);
-                void removeAlert(nearAlert.id);
-                setToast({ text: `Đã xoá alert giá ${nearAlert.price}`, error: false });
-              }}
-            >
-              🗑️ Xoá alert giá <b>{nearAlert.price}</b>
-            </button>
+          {menu.alert && desc ? (
+            <>
+              <div className="menu-head">
+                <b>{desc.title}</b>
+                {desc.lines.map(line => (
+                  <span key={line}>{line}</span>
+                ))}
+              </div>
+              <button type="button" role="menuitem" onClick={() => void copy(String(menu.alert!.price))}>
+                Copy giá <b>{menu.alert.price}</b>
+              </button>
+              <button type="button" role="menuitem" className="menu-danger" onClick={() => void deleteAlert(menu.alert!)}>
+                🗑️ Xoá alert
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" role="menuitem" onClick={() => void copy(menu.price)}>
+                Copy giá <b>{menu.price}</b>
+              </button>
+              {menu.close !== null && (
+                <button type="button" role="menuitem" onClick={() => void copy(menu.close!)}>
+                  Copy giá đóng <b>{menu.close}</b>
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenu(null);
+                  openDialog(parseFloat(menu.price));
+                }}
+              >
+                🔔 Đặt alert giá <b>{menu.price}</b>
+              </button>
+            </>
           )}
         </div>
       )}

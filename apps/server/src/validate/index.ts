@@ -1,5 +1,6 @@
 import {
   analysisSubmissionSchema,
+  type AnalysisMode,
   normalizeTfInput,
   tfSeconds,
   type Candle,
@@ -12,6 +13,7 @@ import {
 import { atr } from '../features/structure.ts';
 import { validateBinanceOrderflow, validateOrderflow, type BinanceOrderflowContext, type OrderflowContext } from './orderflow.ts';
 import { deriveAction, validateTradePlan } from './tradePlan.ts';
+import { validateWatchPlan } from './watchPlan.ts';
 
 // Validator kết quả agent: schema → top-down → snap time/price về nến thật → kiểm tra trade plan.
 // Lỗi nghiêm trọng (schema, thiếu khung top-down) trả về cho agent để sửa; lỗi nhỏ thì tự sửa + warning.
@@ -28,6 +30,14 @@ export interface ValidationContext {
   bookmap?: OrderflowContext;
   /** Có khi phân tích dùng order flow Binance (server tự tính levels). */
   binance?: BinanceOrderflowContext;
+  /** Chế độ phân tích (mặc định `standard`). `htf-scan` bắt buộc `watchPlan`. */
+  mode?: AnalysisMode;
+  /** Giá hiện tại để xét setup / watchPlan (close nến 1m đã đóng); thiếu → close nến khung chính. */
+  refPrice?: number;
+  /** Giờ đóng (unix giây) của nến cho `refPrice`; thiếu → giờ đóng nến khung chính. */
+  refTime?: number;
+  /** Khoảng cách tối đa (% giá) của mức trong watchPlan. */
+  watchMaxDistPct?: number;
 }
 
 export const DEFAULT_MIN_RR = 2;
@@ -107,6 +117,12 @@ export function validateSubmission(raw: unknown, ctx: ValidationContext): Valida
   const errors: string[] = [...placeholderErrors(s)];
 
   if (s.symbol.toUpperCase() !== ctx.symbol) errors.push(`symbol phải là ${ctx.symbol}`);
+  const htfScan = ctx.mode === 'htf-scan';
+  if (htfScan && !s.watchPlan) errors.push('watchPlan: bắt buộc ở chế độ htf-scan (decision ANALYZE_NOW / WATCH / NO_TRADE + triggers + invalidations)');
+  if (!htfScan && s.watchPlan) {
+    delete s.watchPlan;
+    warnings.push('Bỏ watchPlan: chỉ dùng ở chế độ htf-scan');
+  }
   if (s.primaryTf !== ctx.primaryTf) errors.push(`primaryTf phải là ${ctx.primaryTf}`);
 
   // --- Top-down: đủ mọi khung đã chọn, đúng vai trò, thứ tự lớn → nhỏ.
@@ -237,10 +253,11 @@ export function validateSubmission(raw: unknown, ctx: ValidationContext): Valida
   if (!primary) return { ok: false, errors: [`Không có dữ liệu khung chính ${ctx.primaryTf} để kiểm tra trade plan`] };
   const lastBar = primary.candles[primary.candles.length - 1]!;
   if (s.action) warnings.push('Bỏ qua trường action agent gửi: server suy ra từ tradePlan');
+  const refPrice = ctx.refPrice ?? lastBar.close;
   const tp = validateTradePlan(s.tradePlan, {
-    lastClose: lastBar.close,
+    lastClose: refPrice,
     atr: primary.atr,
-    asOf: lastBar.time,
+    asOf: ctx.refTime ?? lastBar.time + tfSeconds(ctx.primaryTf),
     minRiskReward: ctx.minRiskReward ?? DEFAULT_MIN_RR,
     scenarioNames: s.scenarios.map(sc => sc.name),
     topDown: s.topDown,
@@ -261,6 +278,14 @@ export function validateSubmission(raw: unknown, ctx: ValidationContext): Valida
   warnings.push(...of.warnings);
   if (of.orderflow) value.orderflow = of.orderflow;
   else delete value.orderflow;
+
+  // --- Kế hoạch theo dõi (htf-scan): lọc mức quá xa / sai phía.
+  if (htfScan && s.watchPlan) {
+    const wp = validateWatchPlan(s.watchPlan, { refPrice, maxDistPct: ctx.watchMaxDistPct });
+    if (!wp.ok) return { ok: false, errors: wp.errors };
+    warnings.push(...wp.warnings);
+    value.watchPlan = wp.plan;
+  }
 
   return { ok: true, value, warnings };
 }

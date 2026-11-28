@@ -29,12 +29,14 @@ interface Row {
   hit_tps: string | null;
   realized_rr: number | null;
   note: string | null;
+  scope: string | null;
 }
 
 function toAlert(r: Row): PriceAlert {
   return {
     id: r.id,
     analysisId: r.analysis_id,
+    ...(r.scope && r.scope !== 'manual' ? { scope: r.scope } : {}),
     symbol: r.symbol,
     setupIndex: r.setup_index,
     direction: r.direction,
@@ -80,22 +82,30 @@ export class AlertRepo {
   }
 
   /**
-   * Phân tích DONE mới của symbol: alert ARMED cũ (của phân tích khác) → REPLACED, rồi thêm alert mới. Một transaction.
-   * Trả alert bị thay + alert mới.
+   * Phân tích DONE mới của symbol: alert ARMED cũ cùng `scope` (của phân tích khác) → REPLACED, rồi thêm alert mới. Một transaction.
+   * `scope`: 'manual' (phân tích tay) | 'auto:<laneId>' — alert khác scope không bị đụng. Trả alert bị thay + alert mới.
    */
-  replaceAndInsert(symbol: string, analysisId: string, fresh: readonly NewPriceAlert[], nowSec: number): { replaced: PriceAlert[]; inserted: PriceAlert[] } {
+  replaceAndInsert(
+    symbol: string,
+    analysisId: string,
+    fresh: readonly NewPriceAlert[],
+    nowSec: number,
+    scope = 'manual',
+  ): { replaced: PriceAlert[]; inserted: PriceAlert[] } {
     return this.db.transaction(() => {
       // Cùng phân tích phát `result` lại → không đặt trùng, không thay alert của phân tích khác.
       if (this.db.prepare(`SELECT 1 FROM price_alerts WHERE analysis_id = ? LIMIT 1`).get(analysisId)) return { replaced: [], inserted: [] };
       const old = (
-        this.db.prepare(`SELECT * FROM price_alerts WHERE status = 'ARMED' AND symbol = ? AND analysis_id != ?`).all(symbol, analysisId) as Row[]
+        this.db
+          .prepare(`SELECT * FROM price_alerts WHERE status = 'ARMED' AND symbol = ? AND scope = ? AND analysis_id != ?`)
+          .all(symbol, scope, analysisId) as Row[]
       ).map(r => r.id);
       const upd = this.db.prepare(`UPDATE price_alerts SET status = 'REPLACED', status_at = ?, note = 'có phân tích mới' WHERE id = ? AND status = 'ARMED'`);
       for (const id of old) upd.run(nowSec, id);
       const ins = this.db.prepare(
         `INSERT INTO price_alerts (analysis_id, symbol, setup_index, direction, entry_type, tf, entry_low, entry_high, stop_loss, take_profits,
-           risk_reward, valid_until, armed_at, arm_price, status, status_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ARMED', ?)`,
+           risk_reward, valid_until, armed_at, arm_price, status, status_at, scope)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ARMED', ?, ?)`,
       );
       const ids: number[] = [];
       for (const a of fresh) {
@@ -115,6 +125,7 @@ export class AlertRepo {
           a.armedAt,
           a.armPrice ?? null,
           a.armedAt,
+          scope,
         );
         ids.push(Number(r.lastInsertRowid));
       }

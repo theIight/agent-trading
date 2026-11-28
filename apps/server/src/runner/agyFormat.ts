@@ -15,6 +15,9 @@ import {
   tradePlanSchema,
   tradeSetupSchema,
   tradingRangeSchema,
+  watchInvalidationSchema,
+  watchPlanSchema,
+  watchTriggerSchema,
   WYCKOFF_EVENT_TYPES,
   wyckoffEventSchema,
 } from '@wca/shared';
@@ -46,6 +49,9 @@ const OBJECTS: [string, AnyObject][] = [
   ['setups[].refinedEntry', refinedEntrySchema as unknown as AnyObject],
   ['orderflow (chỉ khi có ảnh Bookmap hoặc order flow Binance)', orderflowSchema as unknown as AnyObject],
   ['orderflow.levels[]', orderflowLevelSchema as unknown as AnyObject],
+  ['watchPlan (chỉ chế độ htf-scan)', watchPlanSchema as unknown as AnyObject],
+  ['watchPlan.triggers[]', watchTriggerSchema as unknown as AnyObject],
+  ['watchPlan.invalidations[]', watchInvalidationSchema as unknown as AnyObject],
 ];
 
 export const REQUIRED_FIELDS_TEXT = OBJECTS.map(([name, s]) => `- ${name}: ${requiredKeys(s).join(', ')}`).join('\n');
@@ -67,6 +73,7 @@ export const SUBMIT_FORMAT_APPENDIX = [
   '- tradePlan.decision: ENTER, WAIT_FOR_SETUP, STAND_ASIDE. setups[].direction: LONG, SHORT. setups[].entryType: MARKET, LIMIT, STOP.',
   `- setups[].trigger: ${SETUP_TRIGGERS.join(', ')}. refinedEntry.trigger: ${REFINED_TRIGGERS.join(', ')}`,
   `- orderflow.levels[].kind: ${ORDERFLOW_LEVEL_KINDS.join(', ')}. image / lastPrices[].image: htf, ltf. sizeSource: ${ORDERFLOW_SIZE_SOURCES.join(', ')}. Không gửi price/offset/measuredOffset (server tự tính). Với ảnh Bookmap, mỗi levels[] bắt buộc có image và bookmapPrice. Với order flow Binance chỉ gửi summary + cvd (server tự gắn levels).`,
+  '- watchPlan (chỉ htf-scan): decision ANALYZE_NOW, WATCH, NO_TRADE; triggers[].kind ZONE_TOUCH, CLOSE_ABOVE, CLOSE_BELOW (CLOSE_* dùng low = high = mức, closeTf 15m/1h/4h); triggers[].side LONG, SHORT; invalidations[].kind CLOSE_ABOVE, CLOSE_BELOW, closeTf 1h/4h/1d. reason ≥ 20 ký tự.',
   '- summary ≥ 80 ký tự, mỗi topDown[].note ≥ 15 ký tự, tradePlan.reason ≥ 20 ký tự; không dùng placeholder ("test", "todo"…). schematic khác UNCLEAR thì events phải có ít nhất 1 phần tử.',
   '',
   '### Ví dụ cấu trúc (KHÔNG chép giá trị — mọi time/giá/nội dung phải lấy từ dữ liệu thật của bạn)',
@@ -76,7 +83,7 @@ export const SUBMIT_FORMAT_APPENDIX = [
 ].join('\n');
 
 /** Khung JSON điền sẵn cho đúng lượt chạy: agent chỉ việc thay các chỗ <...>. */
-export function buildAgySkeleton(req: Pick<AgentRunRequest, 'analysisId' | 'symbol' | 'primaryTf' | 'plan' | 'hasBookmap' | 'hasBinanceOrderflow'>): string {
+export function buildAgySkeleton(req: Pick<AgentRunRequest, 'analysisId' | 'symbol' | 'primaryTf' | 'plan' | 'hasBookmap' | 'hasBinanceOrderflow' | 'mode'>): string {
   const skeleton = {
     analysisId: req.analysisId,
     analysis: {
@@ -107,13 +114,25 @@ export function buildAgySkeleton(req: Pick<AgentRunRequest, 'analysisId' | 'symb
         : req.hasBinanceOrderflow
           ? { orderflow: { summary: '<nhận xét order flow Binance tiếng Việt>', cvd: '<diễn biến CVD>' } }
           : {}),
+      ...(req.mode === 'htf-scan'
+        ? {
+            watchPlan: {
+              decision: '<ANALYZE_NOW|WATCH|NO_TRADE>',
+              reason: '<≥ 20 ký tự tiếng Việt>',
+              triggers: ['<{kind: ZONE_TOUCH|CLOSE_ABOVE|CLOSE_BELOW, low, high, closeTf?, side: LONG|SHORT, note}> — WATCH cần ≥ 1'],
+              invalidations: ['<{kind: CLOSE_ABOVE|CLOSE_BELOW, price, closeTf: 1h|4h|1d, note}>'],
+            },
+          }
+        : {}),
     },
   };
   return JSON.stringify(skeleton, null, 1);
 }
 
 /** Nhắc lại ràng buộc của lần chạy + khung điền sẵn + checklist trước khi nộp. */
-export function buildAgyPromptSuffix(req: Pick<AgentRunRequest, 'analysisId' | 'symbol' | 'primaryTf' | 'plan' | 'barsPerTf' | 'hasBookmap' | 'hasBinanceOrderflow'>): string {
+export function buildAgyPromptSuffix(
+  req: Pick<AgentRunRequest, 'analysisId' | 'symbol' | 'primaryTf' | 'plan' | 'barsPerTf' | 'hasBookmap' | 'hasBinanceOrderflow' | 'mode'>,
+): string {
   return [
     '',
     `Đọc get_features + get_klines với limit ${req.barsPerTf} cho TỪNG khung trước khi nộp; chỉ nộp một lần khi đã hoàn tất.`,
@@ -124,6 +143,7 @@ export function buildAgyPromptSuffix(req: Pick<AgentRunRequest, 'analysisId' | '
     '```',
     `Checklist trước khi gọi submit_analysis: (1) analysis.symbol = "${req.symbol}" — LỖI HAY GẶP NHẤT là quên trường symbol, analysisId KHÔNG thay thế được symbol; analysis.primaryTf = "${req.primaryTf}"; (2) topDown đủ ` +
       `${req.plan.length} khung, đúng thứ tự; (3) mọi scenario có bias + invalidation + path ≥ 2 điểm; (4) mọi event có type, tf, time (unix từ get_klines), price; ` +
-      '(5) không còn chuỗi "<...>" nào; (6) không chép số liệu từ ví dụ trong system prompt.',
+      '(5) không còn chuỗi "<...>" nào; (6) không chép số liệu từ ví dụ trong system prompt.' +
+      (req.mode === 'htf-scan' ? ' (7) có watchPlan (bắt buộc ở htf-scan).' : ''),
   ].join('\n');
 }

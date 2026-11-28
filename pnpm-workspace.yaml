@@ -1,0 +1,5 @@
+packages:
+  - packages/shared
+  - apps/server
+  - apps/mcp
+  - apps/web

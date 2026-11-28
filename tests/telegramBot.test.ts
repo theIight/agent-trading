@@ -159,7 +159,7 @@ describe('TelegramBot', () => {
       },
       cancel: id => (canceled.push(id), true),
       subscribe: l => (listeners.push(l), () => {}),
-      queueSnapshot: () => ({ running: queue[0] ?? null, queued: queue.slice(1) }),
+      queueSnapshot: () => ({ running: queue.slice(0, 1), queued: queue.slice(1) }),
     };
     const api: BotApi = {
       // Long polling giả: chờ tới khi bot dừng.
@@ -279,7 +279,7 @@ describe('TelegramBot', () => {
           return [];
         },
       },
-      service: { start: () => rec(), cancel: () => false, subscribe: () => () => {}, queueSnapshot: () => ({ running: null, queued: [] }) },
+      service: { start: () => rec(), cancel: () => false, subscribe: () => () => {}, queueSnapshot: () => ({ running: [], queued: [] }) },
       repo: { get: () => null, list: () => [] },
       notifier: { setRouter: () => {}, resend: async () => {} },
       allowedChats: ['-100'],

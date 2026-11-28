@@ -15,6 +15,7 @@ import { LayerToggles } from './LayerToggles.tsx';
 import { ChartContextMenu } from './ChartContextMenu.tsx';
 import { ChartScaleControls } from './ChartScaleControls.tsx';
 import { ChartAlertDialog } from './ChartAlertDialog.tsx';
+import { ChartAlertInteraction } from './ChartAlertInteraction.tsx';
 import { ChartAlertsBadge } from './ChartAlertsBadge.tsx';
 import { useChartAlertsStore } from '../store/useChartAlertsStore.ts';
 import { aggCoverageFrom } from '../chart/volumeView.ts';
@@ -267,6 +268,7 @@ export function ChartView({ onStatus, onReady, snapshot = false }: Props) {
         </button>
       )}
       {!snapshot && <ChartContextMenu containerRef={containerRef} controllerRef={controllerRef} resetKey={`${symbol}|${tf}`} />}
+      {!snapshot && <ChartAlertInteraction containerRef={containerRef} controllerRef={controllerRef} resetKey={`${symbol}|${tf}`} />}
       {!snapshot && <ChartScaleControls controllerRef={controllerRef} />}
       {!snapshot && <ChartAlertsBadge symbol={symbol} />}
       {!snapshot && <ChartAlertDialog symbol={symbol} />}

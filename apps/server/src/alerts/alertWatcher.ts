@@ -3,7 +3,9 @@ import type { AnalysisRecord, Candle, PriceAlert, ProgressEvent, SetupHitTp } fr
 import type { GetKlinesOptions } from '../market/klineService.ts';
 import type { SendOptions } from '../notify/telegramClient.ts';
 import {
+  alertScopeOf,
   alertsFromRecord,
+  alertTag,
   evaluateCandles,
   evaluatePositionCandles,
   evaluatePositionPrice,
@@ -144,10 +146,11 @@ export class AlertWatcher {
       const candidates = alertsFromRecord(rec, nowSec, this.opts.maxAgeH);
       const price = candidates.length ? await this.currentPrice(rec.symbol) : undefined;
       const fresh = price !== undefined ? candidates.map(a => ({ ...a, armPrice: price })) : candidates;
-      const { replaced, inserted } = this.opts.repo.replaceAndInsert(rec.symbol, rec.id, fresh, nowSec);
+      const scope = alertScopeOf(rec);
+      const { replaced, inserted } = this.opts.repo.replaceAndInsert(rec.symbol, rec.id, fresh, nowSec, scope);
       for (const a of [...replaced, ...inserted]) this.emit(a);
       if (inserted.length) {
-        this.log(`[alert] ${rec.symbol}: canh ${inserted.length} setup (#${rec.id.slice(0, 8)})${replaced.length ? `, thay ${replaced.length} alert cũ` : ''}`);
+        this.log(`[alert] ${rec.symbol}${scope !== 'manual' ? ` (${scope})` : ''}: canh ${inserted.length} setup (#${rec.id.slice(0, 8)})${replaced.length ? `, thay ${replaced.length} alert cũ` : ''}`);
         if (price !== undefined) {
           for (const a of inserted) {
             const ev = evaluatePrice(a, price, nowSec, NOTE_IN_ZONE);
@@ -257,7 +260,7 @@ export class AlertWatcher {
     } satisfies ProgressEvent);
 
     this.log(`[alert] ${alert.symbol} setup ${alert.setupIndex + 1}: TP${tpHit.index + 1} hit (+${tpHit.rr}R)`);
-    const text = formatTpHit(
+    const text = alertTag(alert) + formatTpHit(
       alert.symbol,
       alert.direction,
       alert.setupIndex,
@@ -288,7 +291,7 @@ export class AlertWatcher {
 
     this.log(`[alert] ${alert.symbol} setup ${alert.setupIndex + 1}: SL hit (${slHit.rr}R)`);
     const hadTps = (alert.hitTps?.length ?? 0) > 0;
-    const text = formatSlHit(
+    const text = alertTag(alert) + formatSlHit(
       alert.symbol,
       alert.direction,
       alert.setupIndex,
@@ -358,7 +361,7 @@ export class AlertWatcher {
       await this.opts.beforeSend?.();
       const dest = this.opts.destinationOf?.(alert.analysisId);
       if (!dest) return;
-      const text = formatAlert(alert, hit, this.opts.getRecord(alert.analysisId)?.createdAt, this.opts.timeZone);
+      const text = alertTag(alert) + formatAlert(alert, hit, this.opts.getRecord(alert.analysisId)?.createdAt, this.opts.timeZone);
       const send: SendOptions = {};
       if (dest.threadId !== undefined) send.threadId = dest.threadId;
       if (dest.replyTo !== undefined) send.replyTo = dest.replyTo;

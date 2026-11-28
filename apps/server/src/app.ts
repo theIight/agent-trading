@@ -35,6 +35,8 @@ import { TelegramClient } from './notify/telegramClient.ts';
 import { TelegramNotifier } from './notify/telegramNotifier.ts';
 import { TelegramBot } from './notify/telegramBot.ts';
 import { TelegramMessageStore } from './notify/telegramMessages.ts';
+import { registerCompression } from './http/compress.ts';
+import { LiveWorkerClient } from './orderflow/liveWorkerClient.ts';
 import { AlertRepo } from './alerts/alertRepo.ts';
 import { AlertWatcher } from './alerts/alertWatcher.ts';
 import { CollectorPriceFeed } from './alerts/priceFeed.ts';
@@ -43,6 +45,11 @@ import { ChartAlertWatcher } from './alerts/chartAlertWatcher.ts';
 import { SetupHistoryRepo } from './alerts/setupHistoryRepo.ts';
 import { registerChartAlertRoutes } from './routes/chartAlerts.ts';
 import { registerSetupRoutes } from './routes/setups.ts';
+import { registerAutoscanRoutes } from './routes/autoscan.ts';
+import { AutoscanRepo } from './autoscan/autoscanRepo.ts';
+import { parseLanes } from './autoscan/lanes.ts';
+import { AutoscanService } from './autoscan/scheduler.ts';
+import { parseTimeUtc } from './autoscan/triggerLogic.ts';
 
 export interface AppDeps {
   config?: AppConfig;
@@ -54,8 +61,12 @@ export interface AppDeps {
   dataDir?: string;
   /** false = không chạy collector order flow Binance (test). */
   orderflow?: boolean;
+  /** false = không dùng worker thread tính order flow live (test). */
+  orderflowWorker?: boolean;
   /** false = không chạy watcher alert chạm entry (test). */
   priceAlerts?: boolean;
+  /** false = không chạy auto scan dù config bật (test). */
+  autoscan?: boolean;
 }
 
 /** Token cho API nội bộ (MCP ↔ server); lưu file để MCP chạy từ Claude Code tương tác cũng đọc được. */
@@ -130,8 +141,25 @@ export async function buildApp(deps: AppDeps = {}) {
               log: msg => console.log(msg),
             }),
         );
+  // Phần tính nặng của /levels chạy trong worker thread (DB thật mới dùng được: worker mở file riêng, chỉ đọc).
+  const liveWorker =
+    collectors.length && cfg.orderflowWorker && deps.orderflowWorker !== false && !deps.db
+      ? new LiveWorkerClient({
+          data: {
+            dbPath: path.resolve(fromRoot(cfg.dbPath)),
+            symbols: collectors.map(c => c.symbol),
+            sources: cfg.orderflowSources,
+            buckets: cfg.orderflowBuckets,
+            absorptionQty: cfg.orderflowAbsorb,
+            wallMin: cfg.orderflowWallMin,
+          },
+          log: msg => app.log.warn(msg),
+        })
+      : null;
   const binanceOrderflow = collectors.length
     ? new BinanceOrderflow({
+        ...(liveWorker ? { liveRunner: liveWorker } : {}),
+        log: msg => app.log.warn(msg),
         collectors: Object.fromEntries(collectors.map(c => [c.symbol, c])),
         sources: cfg.orderflowSources,
         buckets: cfg.orderflowBuckets,
@@ -189,10 +217,13 @@ export async function buildApp(deps: AppDeps = {}) {
     binanceOrderflow,
     liquidation,
     volumeAgg,
+    parallelRunners: cfg.agentParallelRunners,
+    watchMaxDistPct: cfg.autoscanMaxDistPct,
   });
 
   const app: FastifyInstance = Fastify({ logger: deps.logger ?? true, bodyLimit: 15 * 1024 * 1024 });
   await app.register(cors, { origin: [/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/] });
+  registerCompression(app);
 
   app.get('/api/health', async () => ({ ok: true, provider: provider.name, defaultRunner: service.defaultRunnerId, busy: service.isBusy() }));
   app.get('/api/runners', async () => ({ defaultRunner: service.defaultRunnerId, runners: await service.runnerInfos() }));
@@ -281,6 +312,8 @@ export async function buildApp(deps: AppDeps = {}) {
   const chartAlertWatcher = new ChartAlertWatcher({
     repo: chartAlertRepo,
     priceFeed: chartPriceFeed,
+    // Symbol không có feed + lưới an toàn nến 1m cho mọi symbol.
+    ...(deps.priceAlerts !== false ? { klines } : {}),
     sender: tgClient && cfg.telegramChatId ? tgClient : null,
     telegramChatId: cfg.telegramChatId,
     telegramThreadId: cfg.telegramThreadId,
@@ -300,6 +333,47 @@ export async function buildApp(deps: AppDeps = {}) {
         offChart();
       };
     },
+  });
+
+  // Auto scan: quét khung lớn theo lịch + phân tích khung nhỏ khi trigger kích hoạt, mỗi lane (runner/model) độc lập.
+  const autoscanRepo = new AutoscanRepo(db);
+  const { lanes: autoLanes, errors: laneErrors } = parseLanes(cfg.autoscanLanes, runners.map(r => r.id));
+  for (const e of laneErrors) app.log.warn(`[autoscan] ${e}`);
+  const scanMinute = parseTimeUtc(cfg.autoscanTimeUtc);
+  if (scanMinute === null) app.log.warn(`[autoscan] AUTOSCAN_TIME_UTC không hợp lệ: ${cfg.autoscanTimeUtc} → 00:02`);
+  const autoSymbols = cfg.autoscanSymbols.filter(sym => {
+    const ok = router.sourceOf(sym) === 'binance-futures';
+    if (!ok) app.log.warn(`[autoscan] bỏ ${sym}: giai đoạn này chỉ hỗ trợ crypto Binance Futures`);
+    return ok;
+  });
+  const autoscan =
+    cfg.autoscan && deps.autoscan !== false && autoLanes.length && autoSymbols.length
+      ? new AutoscanService({
+          repo: autoscanRepo,
+          analyses: service,
+          getRecord: id => repo.get(id),
+          klines,
+          lanes: autoLanes,
+          symbols: autoSymbols,
+          scanMinuteUtc: scanMinute ?? 2,
+          hasOrderflow: sym => Boolean(binanceOrderflow?.has(sym)),
+          maxLtfPerDay: cfg.autoscanLtfMaxPerDay,
+          cooldownMin: cfg.autoscanLtfCooldownMin,
+          htfRerunMax: cfg.autoscanHtfRerunMax,
+          limitPauseMin: cfg.autoscanLimitPauseMin,
+          notify: tgClient && cfg.telegramChatId ? html => tgClient.sendMessage(cfg.telegramChatId!, html) : undefined,
+          log: msg => app.log.info(msg),
+        })
+      : null;
+  const stopAutoscan = autoscan?.start() ?? null;
+  registerAutoscanRoutes(app, {
+    db,
+    repo: autoscanRepo,
+    lanes: autoLanes,
+    symbols: autoSymbols,
+    scanTimeUtc: cfg.autoscanTimeUtc,
+    service: autoscan,
+    internalToken,
   });
 
   // Bot nhận lệnh trong group (long polling). Chỉ chat trong whitelist.
@@ -322,13 +396,17 @@ export async function buildApp(deps: AppDeps = {}) {
       : null;
 
   app.addHook('onClose', async () => {
+    stopAutoscan?.();
+    await autoscan?.idle();
     stopChartAlertWatcher();
+    await chartAlertWatcher.idle();
     stopWatcher?.();
     await watcher?.idle();
     stopTelegram?.();
     await stopBot?.();
     await snapshotter?.close();
     for (const c of collectors) c.stop();
+    await liveWorker?.close();
     for (const c of liqCollectors) c.stop();
     liquidation?.stop();
     db.close();

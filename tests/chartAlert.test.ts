@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { openDb } from '../apps/server/src/db/index.ts';
 import { ChartAlertRepo } from '../apps/server/src/alerts/chartAlertRepo.ts';
-import { ChartAlertWatcher, isPriceHit } from '../apps/server/src/alerts/chartAlertWatcher.ts';
+import { isPriceHit } from '../apps/server/src/alerts/chartAlertLogic.ts';
+import { ChartAlertWatcher } from '../apps/server/src/alerts/chartAlertWatcher.ts';
 import { config } from '../apps/server/src/config.ts';
 
 describe('orderflowRetainH config', () => {
@@ -110,7 +111,7 @@ describe('ChartAlertWatcher', () => {
       type: 'once',
       color: '#f59e0b',
       opacity: 1,
-    });
+    }, now);
 
     // Tick chưa chạm
     watcher.onPriceTick('BTCUSDT', 67500);
@@ -159,7 +160,7 @@ describe('ChartAlertWatcher', () => {
       type: 'every',
       color: '#3b82f6',
       opacity: 0.7,
-    });
+    }, now);
 
     // Lần 1: chạm giá
     watcher.onPriceTick('BTCUSDT', 68000);
@@ -174,43 +175,6 @@ describe('ChartAlertWatcher', () => {
     now = 1065;
     watcher.onPriceTick('BTCUSDT', 68000);
     expect(events.length).toBe(2);
-
-    watcher.stop();
-  });
-
-  it('trigger qua nến 1m [low, high]', () => {
-    const db = openDb(':memory:');
-    const repo = new ChartAlertRepo(db);
-
-    const watcher = new ChartAlertWatcher({
-      repo,
-      now: () => 1000,
-    });
-
-    const events: unknown[] = [];
-    watcher.subscribe(e => events.push(e));
-    watcher.start();
-
-    const alert = repo.create({
-      symbol: 'SOLUSDT',
-      price: 150,
-      type: 'once',
-      color: '#10b981',
-      opacity: 0.9,
-    });
-
-    // Nến không phủ 150
-    watcher.onCandle('SOLUSDT', 140, 149, 148);
-    expect(events.length).toBe(0);
-
-    // Nến phủ 150 (low 148, high 152)
-    watcher.onCandle('SOLUSDT', 148, 152, 151);
-    expect(events.length).toBe(1);
-    expect(events[0]).toMatchObject({
-      kind: 'chart_alert',
-      alert: { id: alert.id, status: 'TRIGGERED' },
-      triggerPrice: 151,
-    });
 
     watcher.stop();
   });

@@ -11,3 +11,4 @@ export * from './liquidation.ts';
 export * from './volumeAgg.ts';
 export * from './orderflow.ts';
 export * from './alerts.ts';
+export * from './autoscan.ts';

@@ -34,7 +34,7 @@ export function mergeHeatmap(prev: BookHeatmap | null, next: BookHeatmap): BookH
   };
 }
 
-function quantile(sorted: readonly number[], q: number): number {
+function quantile(sorted: ArrayLike<number>, q: number): number {
   if (!sorted.length) return 0;
   const i = Math.min(sorted.length - 1, Math.max(0, Math.round(q * (sorted.length - 1))));
   return sorted[i]!;
@@ -58,11 +58,17 @@ export interface HeatView {
   high: number;
 }
 
-/** Khối lượng các ô (tăng dần); có `view` → chỉ ô trong vùng đang nhìn thấy. */
-function cellQtys(h: BookHeatmap, view?: HeatView): number[] {
-  const qs: number[] = [];
+/**
+ * Khối lượng các ô, sắp tăng dần (Float64Array: sort số nhanh, ít cấp phát); có `view` → chỉ ô trong vùng đang nhìn thấy.
+ * Tính một lần rồi dùng chung cho `heatScale` và `heatStats` (truyền vào tham số `sorted`).
+ */
+export function sortedCellQtys(h: BookHeatmap, view?: HeatView): Float64Array {
   const c0 = view ? Math.max(0, view.c0) : 0;
   const c1 = view ? Math.min(h.data.length - 1, view.c1) : h.data.length - 1;
+  let cap = 0;
+  for (let ci = c0; ci <= c1; ci++) cap += (h.data[ci]?.length ?? 0) >> 1;
+  const qs = new Float64Array(cap);
+  let n = 0;
   for (let ci = c0; ci <= c1; ci++) {
     const flat = h.data[ci] ?? [];
     const shift = h.shift[ci] ?? 0;
@@ -71,10 +77,22 @@ function cellQtys(h: BookHeatmap, view?: HeatView): number[] {
         const low = flat[i]! * h.bucket - shift;
         if (low + h.bucket < view.low || low > view.high) continue;
       }
-      qs.push(flat[i + 1]!);
+      qs[n++] = flat[i + 1]!;
     }
   }
-  return qs.sort((a, b) => a - b);
+  return qs.subarray(0, n).sort();
+}
+
+/** Chỉ số đầu tiên có giá trị ≥ `x` trong mảng đã sort tăng dần. */
+function lowerBound(sorted: ArrayLike<number>, x: number): number {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid]! < x) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }
 
 /**
@@ -83,10 +101,10 @@ function cellQtys(h: BookHeatmap, view?: HeatView): number[] {
  * `minQty` > 0: bỏ ô < minQty TRƯỚC khi tính phân vị (thang màu chỉ trên ô còn hiển thị);
  * ngưỡng ẩn = max(minQty, phân vị `hidePct` của các ô còn lại).
  */
-export function heatScale(h: BookHeatmap, hidePct: number, view?: HeatView, minQty = 0): HeatScale {
-  let qs = cellQtys(h, view);
+export function heatScale(h: BookHeatmap, hidePct: number, view?: HeatView, minQty = 0, sorted?: Float64Array): HeatScale {
+  let qs: ArrayLike<number> = sorted ?? sortedCellQtys(h, view);
   const floor = Number.isFinite(minQty) && minQty > 0 ? minQty : 0;
-  if (floor > 0) qs = qs.filter(q => q >= floor);
+  if (floor > 0) qs = (qs as Float64Array).subarray(lowerBound(qs, floor));
   const steps = qs.length ? Array.from({ length: SCALE_STEPS + 1 }, (_, i) => quantile(qs, i / SCALE_STEPS)) : [];
   const pct = hidePct > 0 ? quantile(qs, hidePct / 100) : 0;
   return { steps, min: Math.max(floor, pct) };
@@ -101,8 +119,8 @@ export interface HeatStats {
 }
 
 /** Trung vị · p90 · p99 khối lượng ô (trong `view` nếu có) — gợi ý chọn ngưỡng; không có ô → null. */
-export function heatStats(h: BookHeatmap, view?: HeatView): HeatStats | null {
-  const qs = cellQtys(h, view);
+export function heatStats(h: BookHeatmap, view?: HeatView, sorted?: Float64Array): HeatStats | null {
+  const qs = sorted ?? sortedCellQtys(h, view);
   if (!qs.length) return null;
   return { p50: quantile(qs, 0.5), p90: quantile(qs, 0.9), p99: quantile(qs, 0.99), n: qs.length };
 }
@@ -127,7 +145,7 @@ export function intensityOf(qty: number, scale: HeatScale): number {
 }
 
 /** Thang xanh đậm → xanh ngọc → vàng → trắng (kiểu Bookmap); `opacity` nhân độ đậm (kẹp ≤ 1). */
-export function bookHeatColor(intensity: number, opacity = 1): string {
+export function bookHeatColor(intensity: number, opacity = 1, layers = 1): string {
   const x = Math.max(0, Math.min(1, intensity / 255));
   const stops: [number, [number, number, number]][] = [
     [0, [20, 40, 120]],
@@ -141,7 +159,9 @@ export function bookHeatColor(intensity: number, opacity = 1): string {
   const [x1, c1] = stops[i + 1]!;
   const k = (x - x0) / (x1 - x0);
   const ch = (j: number) => Math.round(c0[j]! + (c1[j]! - c0[j]!) * k);
-  const alpha = Math.min(1, (0.1 + 0.55 * x) * opacity);
+  const base = Math.min(1, (0.1 + 0.55 * x) * opacity);
+  // `layers` > 1: độ đậm tương đương nhiều lớp cùng màu chồng nhau (cột sub-pixel vẽ chồng lên nhau ở bản cũ).
+  const alpha = layers > 1 ? 1 - (1 - base) ** layers : base;
   return `rgba(${ch(0)},${ch(1)},${ch(2)},${alpha.toFixed(3)})`;
 }
 
@@ -220,4 +240,115 @@ export function pickHeatLabels(items: readonly LabelBox[], n: number): number[] 
     if (!hit) picked.push(i);
   }
   return picked;
+}
+
+// ---------- Tối ưu vẽ khi zoom ra (nhiều cột < 1px) ----------
+
+/** Cột hẹp hơn mức này (px) được gộp nhóm khi vẽ — vẽ riêng từng cột sub-pixel chỉ tốn công mà chồng lên nhau. */
+export const HEAT_MIN_COL_PX = 1.5;
+
+/**
+ * Chia các cột nhìn thấy (`vis`, chỉ số cột tăng dần) thành nhóm liên tiếp rộng ≥ `minPx`.
+ * Trả mảng ranh giới: nhóm j gồm `vis[b[j] .. b[j+1]-1]` (phần tử cuối là `vis.length`). Cột đã rộng ≥ `minPx` → mỗi nhóm một cột
+ * (hình vẽ y hệt trước đây ở mức zoom thường).
+ */
+export function groupVisibleCols(xs: readonly (readonly [number | null, number | null])[], vis: readonly number[], minPx = HEAT_MIN_COL_PX): number[] {
+  const bounds: number[] = [];
+  let x0 = Number.NEGATIVE_INFINITY;
+  for (let k = 0; k < vis.length; k++) {
+    const [a] = xs[vis[k]!] as [number, number];
+    if (k === 0 || a - x0 >= minPx) {
+      bounds.push(k);
+      x0 = a;
+    }
+  }
+  bounds.push(vis.length);
+  return bounds;
+}
+
+/** Khoảng chỉ số bucket nguồn (`ix`) của cả heatmap; cache theo bản dữ liệu (đổi mỗi lần poll). */
+const ixRanges = new WeakMap<BookHeatmap, { min: number; max: number }>();
+export function heatIxRange(h: BookHeatmap): { min: number; max: number } {
+  let r = ixRanges.get(h);
+  if (!r) {
+    let min = Number.POSITIVE_INFINITY;
+    let max = Number.NEGATIVE_INFINITY;
+    for (const flat of h.data) {
+      for (let i = 0; i + 1 < flat.length; i += 2) {
+        const ix = flat[i]!;
+        if (ix < min) min = ix;
+        if (ix > max) max = ix;
+      }
+    }
+    r = Number.isFinite(min) ? { min, max } : { min: 0, max: -1 };
+    ixRanges.set(h, r);
+  }
+  return r;
+}
+
+/**
+ * Gộp các cột `[from, to]` thành một: mỗi bucket lấy khối lượng lớn nhất (tường tồn tại ở bất kỳ cột nào trong nhóm vẫn hiện).
+ * Ghi `[ix, q, ix, q, …]` vào `out` (xoá trước) và số cột có mặt của từng bucket vào `outCount` (song song, xoá trước).
+ * `acc` / `cnt` là đệm cỡ ≥ khoảng ix, toàn 0 và được trả về 0 sau khi dùng.
+ */
+export function mergeColsMax(
+  h: BookHeatmap,
+  from: number,
+  to: number,
+  ixMin: number,
+  acc: Float64Array,
+  cnt: Uint16Array,
+  out: number[],
+  outCount: number[],
+): number[] {
+  out.length = 0;
+  outCount.length = 0;
+  const touched: number[] = [];
+  for (let ci = from; ci <= to; ci++) {
+    const flat = h.data[ci] ?? [];
+    for (let i = 0; i + 1 < flat.length; i += 2) {
+      const k = flat[i]! - ixMin;
+      const q = flat[i + 1]!;
+      if (k < 0 || k >= acc.length || !(q > 0)) continue;
+      if (acc[k] === 0) touched.push(k);
+      if (q > acc[k]!) acc[k] = q;
+      cnt[k]!++;
+    }
+  }
+  for (const k of touched) {
+    out.push(k + ixMin, acc[k]!);
+    outCount.push(cnt[k]!);
+    acc[k] = 0;
+    cnt[k] = 0;
+  }
+  return out;
+}
+
+/** Số lớp chồng tương đương của một ô trong nhóm cột rộng `widthPx`: `count` cột có mặt, mỗi cột bản cũ vẽ ≥ 1px (kẹp 1–4). */
+export function heatLayers(count: number, widthPx: number): number {
+  return Math.max(1, Math.min(4, Math.round(count / Math.max(1, widthPx))));
+}
+
+/**
+ * Hàm giá → toạ độ Y rẻ: nếu `exact` tuyến tính trên đoạn [`top`, `bottom`] (kiểm 3 điểm mẫu, sai số < `tol` px) thì dùng nội suy
+ * (hết gọi `priceToCoordinate` hàng trăm nghìn lần mỗi khung); ngược lại (thang log…) giữ `exact`.
+ * `yTop`/`yBottom` = toạ độ Y của `top`/`bottom` (thường 0 và chiều cao pane).
+ */
+export function makeYMap(
+  top: number,
+  bottom: number,
+  yTop: number,
+  yBottom: number,
+  exact: (price: number) => number | null,
+  tol = 0.25,
+): (price: number) => number | null {
+  const span = top - bottom;
+  if (!(Math.abs(span) > 0)) return exact;
+  const lin = (p: number) => yTop + ((top - p) / span) * (yBottom - yTop);
+  for (const f of [0.25, 0.5, 0.75]) {
+    const p = bottom + span * f;
+    const y = exact(p);
+    if (y === null || !(Math.abs(y - lin(p)) <= tol)) return exact;
+  }
+  return lin;
 }

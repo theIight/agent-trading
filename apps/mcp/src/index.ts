@@ -67,7 +67,7 @@ server.registerTool(
   'get_analysis_request',
   {
     title: 'Yêu cầu phân tích',
-    description: 'Lấy thông tin phân tích được giao: symbol, khung chính, thứ tự khung top-down (lớn → nhỏ) kèm vai trò, có ảnh chart hay không, giá đóng cửa gần nhất của khung chính (lastClose), R:R tối thiểu của setup (minRiskReward), instrument (nguồn dữ liệu, volumeType: contract | tick) và nguồn order flow (bookmap = ảnh, orderflow = Binance).',
+    description: 'Lấy thông tin phân tích được giao: symbol, khung chính, thứ tự khung top-down (lớn → nhỏ) kèm vai trò, có ảnh chart hay không, giá hiện tại (lastClose = close nến 1m đã đóng gần nhất, lastCloseTime = giờ đóng, unix giây), R:R tối thiểu của setup (minRiskReward), instrument (nguồn dữ liệu, volumeType: contract | tick) nguồn order flow (bookmap = ảnh, orderflow = Binance), chế độ (`mode`: standard | htf-scan → bắt buộc watchPlan | ltf-followup → có followupContext = bối cảnh khung lớn).',
     inputSchema: { analysisId: z.string().optional().describe('Bỏ trống = phân tích đang chạy') },
   },
   async ({ analysisId: idArg }) => {
@@ -217,7 +217,7 @@ server.registerTool(
     description:
       'Nộp kết quả phân tích Wyckoff để vẽ lên chart. Server kiểm tra: topDown đủ mọi khung theo thứ tự lớn → nhỏ, time khớp nến thật, ' +
       'giá event nằm trong [low, high] của nến, tradePlan: setup LONG cần SL < entryLow, TP > entryHigh (SHORT ngược lại), R:R ≥ minRiskReward ' +
-      '(setup sai hoặc R:R thấp bị bỏ, quyết định có thể bị hạ xuống WAIT_FOR_SETUP/STAND_ASIDE), STAND_ASIDE bắt buộc có reconsiderWhen. setup.refinedEntry (tuỳ chọn): SL tầng 2 trên khung nhỏ, estStopDistance ≥ 0.5 ATR khung đó và < SL cấu trúc. ' +
+      '(setup sai hoặc R:R thấp bị bỏ, quyết định có thể bị hạ xuống WAIT_FOR_SETUP/STAND_ASIDE), STAND_ASIDE bắt buộc có reconsiderWhen. Chế độ htf-scan: bắt buộc watchPlan (mức quá xa / sai phía bị bỏ). setup.refinedEntry (tuỳ chọn): SL tầng 2 trên khung nhỏ, estStopDistance ≥ 0.5 ATR khung đó và < SL cấu trúc. ' +
       'Server trả về TOÀN BỘ lỗi (kèm đường dẫn trường) trong một lần; sửa hết rồi nộp lại. Không nộp bản thử/placeholder. ' +
       'Bỏ trống analysisId khi người dùng yêu cầu trực tiếp trong Claude Code (sẽ tạo bản ghi mới và hiện lên UI).',
     // Union: client vẫn thấy schema đầy đủ (nhánh 1), nhưng object sai vẫn qua lớp MCP để server báo đủ mọi lỗi.

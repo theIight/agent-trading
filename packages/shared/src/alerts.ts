@@ -25,6 +25,8 @@ export interface PriceAlert {
   id: number;
   analysisId: string;
   symbol: string;
+  /** Nguồn alert: thiếu = phân tích tay; `auto:<laneId>` = lane auto scan. Phân tích mới chỉ thay alert cùng scope. */
+  scope?: string;
   /** Vị trí setup trong `tradePlan.setups` (0 = chính). */
   setupIndex: number;
   direction: 'LONG' | 'SHORT';
@@ -134,3 +136,35 @@ export interface ChartAlert {
   note?: string | null;
 }
 
+export const CHART_ALERT_NOTE_MAX = 200;
+
+/** Ghi chú do bản cũ tự ghi đè lúc kích hoạt ("chạm giá 58992.27") — không phải ghi chú người dùng. */
+const AUTO_NOTE_RE = /^(đã chạm giá$|chạm giá \d|nến chạm \[)/;
+
+/** Ghi chú người dùng của alert (bỏ ghi chú tự sinh của bản cũ); không có → null. */
+export function chartAlertUserNote(alert: Pick<ChartAlert, 'note'>): string | null {
+  const n = alert.note?.trim();
+  return n && !AUTO_NOTE_RE.test(n) ? n : null;
+}
+
+/** Mô tả alert khi trỏ chuột vào line / chuột phải. */
+export function describeChartAlert(
+  alert: Pick<ChartAlert, 'symbol' | 'price' | 'type' | 'note' | 'triggeredAt'>,
+  opts: { lastPrice?: number | null; precision?: number } = {},
+): { title: string; lines: string[] } {
+  const digits = opts.precision;
+  const price = alert.price.toLocaleString('en-US', digits === undefined ? { maximumFractionDigits: 8 } : { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  const lines = [alert.type === 'once' ? 'Chỉ 1 lần' : 'Mỗi lần'];
+  if (opts.lastPrice) {
+    const pct = ((alert.price - opts.lastPrice) / opts.lastPrice) * 100;
+    lines[0] += ` · cách giá ${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
+  }
+  const note = chartAlertUserNote(alert);
+  if (note) lines.push(note);
+  if (alert.type === 'every' && alert.triggeredAt) {
+    const d = new Date(alert.triggeredAt * 1000);
+    const p2 = (n: number) => String(n).padStart(2, '0');
+    lines.push(`Báo gần nhất ${p2(d.getHours())}:${p2(d.getMinutes())} ${p2(d.getDate())}/${p2(d.getMonth() + 1)}`);
+  }
+  return { title: `${alert.symbol} giao cắt ${price}`, lines };
+}

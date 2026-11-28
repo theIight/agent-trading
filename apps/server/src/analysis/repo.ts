@@ -1,4 +1,4 @@
-import { ORDERFLOW_SOURCES, type AnalysisRecord, type AnalysisResult, type AnalysisStatus, type OrderflowSource } from '@wca/shared';
+import { isAnalysisMode, ORDERFLOW_SOURCES, type AnalysisAutoInfo, type AnalysisErrorKind, type AnalysisRecord, type AnalysisResult, type AnalysisStatus, type OrderflowSource } from '@wca/shared';
 import type { Db } from '../db/index.ts';
 
 interface Row {
@@ -15,6 +15,11 @@ interface Row {
   model: string | null;
   bookmap: number | null;
   orderflow_source: string | null;
+  mode: string | null;
+  auto_json: string | null;
+  cost_usd: number | null;
+  error_kind: string | null;
+  retry_at: number | null;
 }
 
 function toRecord(row: Row, withResult = true): AnalysisRecord {
@@ -32,6 +37,11 @@ function toRecord(row: Row, withResult = true): AnalysisRecord {
       : row.bookmap
         ? { orderflowSource: 'bookmap-image' as const }
         : {}),
+    ...(isAnalysisMode(row.mode) && row.mode !== 'standard' ? { mode: row.mode } : {}),
+    ...(row.auto_json ? { auto: JSON.parse(row.auto_json) as AnalysisAutoInfo } : {}),
+    ...(row.cost_usd !== null && row.cost_usd !== undefined ? { costUsd: row.cost_usd } : {}),
+    ...(row.error_kind === 'RATE_LIMIT' ? { errorKind: 'RATE_LIMIT' as const } : {}),
+    ...(row.retry_at !== null && row.retry_at !== undefined ? { retryAt: row.retry_at } : {}),
     createdAt: row.created_at,
     finishedAt: row.finished_at ?? undefined,
     result: withResult && row.result ? (JSON.parse(row.result) as AnalysisResult) : undefined,
@@ -42,10 +52,16 @@ function toRecord(row: Row, withResult = true): AnalysisRecord {
 export class AnalysisRepo {
   constructor(private readonly db: Db) {}
 
-  create(rec: Pick<AnalysisRecord, 'id' | 'symbol' | 'primaryTf' | 'tfs' | 'status' | 'createdAt' | 'runner' | 'model' | 'bookmap' | 'orderflowSource'>): void {
+  create(
+    rec: Pick<AnalysisRecord, 'id' | 'symbol' | 'primaryTf' | 'tfs' | 'status' | 'createdAt' | 'runner' | 'model' | 'bookmap' | 'orderflowSource' | 'mode' | 'auto'> & {
+      /** Bối cảnh HTF cho ltf-followup (đưa vào prompt / get_analysis_request). */
+      context?: string;
+    },
+  ): void {
     this.db
       .prepare(
-        `INSERT INTO analyses (id, symbol, primary_tf, tfs, status, created_at, runner, model, bookmap, orderflow_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO analyses (id, symbol, primary_tf, tfs, status, created_at, runner, model, bookmap, orderflow_source, mode, auto_json, context)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         rec.id,
@@ -58,7 +74,20 @@ export class AnalysisRepo {
         rec.model ?? null,
         rec.bookmap ? 1 : null,
         rec.orderflowSource ?? null,
+        rec.mode && rec.mode !== 'standard' ? rec.mode : null,
+        rec.auto ? JSON.stringify(rec.auto) : null,
+        rec.context ?? null,
       );
+  }
+
+  /** Bối cảnh HTF đã lưu (ltf-followup). */
+  context(id: string): string | null {
+    const row = this.db.prepare(`SELECT context FROM analyses WHERE id = ?`).get(id) as { context: string | null } | undefined;
+    return row?.context ?? null;
+  }
+
+  setCost(id: string, costUsd: number): void {
+    this.db.prepare(`UPDATE analyses SET cost_usd = ? WHERE id = ?`).run(costUsd, id);
   }
 
   get(id: string): AnalysisRecord | null {
@@ -81,10 +110,14 @@ export class AnalysisRepo {
     });
   }
 
-  finish(id: string, status: Exclude<AnalysisStatus, 'RUNNING'>, payload: { result?: AnalysisResult; error?: string }): void {
+  finish(
+    id: string,
+    status: Exclude<AnalysisStatus, 'RUNNING'>,
+    payload: { result?: AnalysisResult; error?: string; errorKind?: AnalysisErrorKind; retryAt?: number },
+  ): void {
     this.db
-      .prepare(`UPDATE analyses SET status = ?, finished_at = ?, result = COALESCE(?, result), error = ? WHERE id = ?`)
-      .run(status, Date.now(), payload.result ? JSON.stringify(payload.result) : null, payload.error ?? null, id);
+      .prepare(`UPDATE analyses SET status = ?, finished_at = ?, result = COALESCE(?, result), error = ?, error_kind = ?, retry_at = ? WHERE id = ?`)
+      .run(status, Date.now(), payload.result ? JSON.stringify(payload.result) : null, payload.error ?? null, payload.errorKind ?? null, payload.retryAt ?? null, id);
   }
 
   /** Khi server khởi động lại, các bản ghi RUNNING cũ không còn process chạy. */

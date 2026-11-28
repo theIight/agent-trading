@@ -97,6 +97,13 @@ interface SampleRow {
   data: string;
 }
 
+/**
+ * Mẫu sổ lệnh sớm nhất / mới nhất của symbol. Phải là 2 subquery riêng: `SELECT MIN(t), MAX(t)` trong cùng câu làm SQLite
+ * mất tối ưu min/max và quét toàn bộ dòng của symbol (BTC ~25k dòng × ~20KB → ~0,3s mỗi lần gọi, chặn event loop).
+ */
+export const BOOK_RANGE_SQL =
+  'SELECT (SELECT MIN(t) FROM book_samples WHERE symbol = ?) AS lo, (SELECT MAX(t) FROM book_samples WHERE symbol = ?) AS hi';
+
 export class BookCollector {
   private readonly book: LocalBook;
   private readonly market: BookMarket;
@@ -166,8 +173,8 @@ export class BookCollector {
 
   status(): CollectorStatus {
     const range = this.opts.db
-      .prepare('SELECT MIN(t) AS lo, MAX(t) AS hi FROM book_samples WHERE symbol = ?')
-      .get(this.opts.symbol) as { lo: number | null; hi: number | null };
+      .prepare(BOOK_RANGE_SQL)
+      .get(this.opts.symbol, this.opts.symbol) as { lo: number | null; hi: number | null };
     return {
       symbol: this.opts.symbol,
       sourceSymbol: this.sourceSymbol,

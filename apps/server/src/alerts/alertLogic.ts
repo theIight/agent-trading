@@ -16,7 +16,19 @@ export const floorMinute = (sec: number) => Math.floor(sec / MINUTE) * MINUTE;
  * Setup cần canh của một phân tích DONE (luật 1): bỏ STAND_ASIDE (tham khảo), bỏ MARKET khi ENTER (đã vào ở giá hiện tại),
  * bỏ bản ghi cũ không có `tradePlan`. Toạ độ lấy từ kết quả đã qua validateSubmission.
  */
+/** Scope alert của phân tích: `auto:<laneId>` (auto scan) | `manual`. */
+export function alertScopeOf(rec: Pick<AnalysisRecord, 'auto'>): string {
+  return rec.auto ? `auto:${rec.auto.laneId}` : 'manual';
+}
+
+/** Tag lane đầu tin Telegram (`[claude] `) cho alert auto scan; alert tay → rỗng. */
+export function alertTag(alert: Pick<PriceAlert, 'scope'>): string {
+  return alert.scope?.startsWith('auto:') ? `[${escapeHtml(alert.scope.slice(5))}] ` : '';
+}
+
 export function alertsFromRecord(rec: AnalysisRecord, nowSec: number, maxAgeH: number): NewPriceAlert[] {
+  // Quét khung lớn (htf-scan) chỉ lập kế hoạch theo dõi, không đặt alert setup.
+  if (rec.mode === 'htf-scan') return [];
   const plan = rec.status === 'DONE' ? rec.result?.tradePlan : undefined;
   if (!plan || plan.decision === 'STAND_ASIDE') return [];
   const out: NewPriceAlert[] = [];
@@ -26,6 +38,7 @@ export function alertsFromRecord(rec: AnalysisRecord, nowSec: number, maxAgeH: n
     if (validUntil <= nowSec) return;
     out.push({
       analysisId: rec.id,
+      ...(rec.auto ? { scope: alertScopeOf(rec) } : {}),
       symbol: rec.symbol,
       setupIndex: i,
       direction: s.direction,
