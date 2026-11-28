@@ -7,7 +7,10 @@ import type { BookmapUiConfig } from '@wca/shared';
 import { AnalysisRepo } from './analysis/repo.ts';
 import { AnalysisService } from './analysis/service.ts';
 import { config, type AppConfig } from './config.ts';
-import { openDb, type Db } from './db/index.ts';
+import { legacyOrderflowTables, openDb, type Db } from './db/index.ts';
+import { DbBackup } from './db/backup.ts';
+import { escapeHtml } from './notify/telegramFormat.ts';
+import { ArtifactCleaner } from './analysis/artifactCleanup.ts';
 import { BinanceFuturesProvider } from './market/binanceFutures.ts';
 import { LivePoller } from './market/livePoller.ts';
 import { OandaProvider } from './market/oanda.ts';
@@ -87,7 +90,10 @@ function aliasProvider(p: MarketDataProvider, alias: Record<string, string>): Ma
 export async function buildApp(deps: AppDeps = {}) {
   const cfg = deps.config ?? config;
   const dataDir = deps.dataDir ?? fromRoot('data');
-  const db = deps.db ?? openDb(fromRoot(cfg.dbPath));
+  const db = deps.db ?? openDb(fromRoot(cfg.dbPath), { orderflowPath: fromRoot(cfg.orderflowDbPath) });
+  const legacyOf = legacyOrderflowTables(db);
+  if (legacyOf.length)
+    console.warn(`[db] bảng order flow vẫn nằm trong DB chính (${legacyOf.join(', ')}): dừng server rồi chạy \`npx tsx scripts/orderflow-migrate.ts\` để chuyển sang ${cfg.orderflowDbPath}`);
   const tiingoOkx = new TiingoOkxProvider({
     tiingo: new TiingoFxClient({ token: cfg.tiingoApiToken, quota: new RequestQuota(cfg.tiingoMaxPerHour, cfg.tiingoMaxPerDay) }),
     okx: new OkxVolumeClient({ instId: cfg.okxVolumeInst }),
@@ -147,6 +153,7 @@ export async function buildApp(deps: AppDeps = {}) {
       ? new LiveWorkerClient({
           data: {
             dbPath: path.resolve(fromRoot(cfg.dbPath)),
+            orderflowDbPath: path.resolve(fromRoot(cfg.orderflowDbPath)),
             symbols: collectors.map(c => c.symbol),
             sources: cfg.orderflowSources,
             buckets: cfg.orderflowBuckets,
@@ -376,6 +383,28 @@ export async function buildApp(deps: AppDeps = {}) {
     internalToken,
   });
 
+  // Sao lưu DB chính hằng ngày (chỉ DB thật; test tự truyền db thì bỏ qua) + dọn file tạm của phân tích.
+  const backupMinute = parseTimeUtc(cfg.dbBackupTimeUtc);
+  if (cfg.dbBackup && backupMinute === null) app.log.warn(`[backup] DB_BACKUP_TIME_UTC không hợp lệ: ${cfg.dbBackupTimeUtc} → 20:00`);
+  const backup =
+    cfg.dbBackup && !deps.db
+      ? new DbBackup({
+          db,
+          dir: path.join(dataDir, 'backups'),
+          keep: cfg.dbBackupKeep,
+          minuteUtc: backupMinute ?? 20 * 60,
+          log: msg => app.log.info(msg),
+          notify: tgClient && cfg.telegramChatId ? text => tgClient.sendMessage(cfg.telegramChatId!, escapeHtml(text)) : undefined,
+        })
+      : null;
+  const stopBackup = backup?.start() ?? null;
+  const stopCleaner = new ArtifactCleaner({
+    dir: path.join(dataDir, 'screenshots'),
+    retainH: cfg.screenshotRetainH,
+    statusOf: id => repo.get(id)?.status ?? null,
+    log: msg => app.log.info(msg),
+  }).start();
+
   // Bot nhận lệnh trong group (long polling). Chỉ chat trong whitelist.
   const stopBot =
     notifier && tgClient && cfg.telegramChatId && cfg.telegramBotCommands
@@ -396,6 +425,9 @@ export async function buildApp(deps: AppDeps = {}) {
       : null;
 
   app.addHook('onClose', async () => {
+    stopBackup?.();
+    await backup?.idle();
+    stopCleaner();
     stopAutoscan?.();
     await autoscan?.idle();
     stopChartAlertWatcher();

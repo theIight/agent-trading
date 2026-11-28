@@ -1,5 +1,6 @@
 import { roundPrice } from '@wca/shared';
-import type { Db } from '../db/index.ts';
+import { incrementalVacuumOrderflow, type Db } from '../db/index.ts';
+import { decodeSample, encodeSample } from './sampleCodec.ts';
 import { LocalBook, applyDiffsToLevels, nearCoverEdge, sampleBook, type BookLevels, type BookMarket, type BookSample, type DepthDiff, type DepthSnapshot } from './localBook.ts';
 import type { BigTrade } from './calc.ts';
 import { watchSocket, type SocketWatch } from '../ws/watchSocket.ts';
@@ -94,7 +95,8 @@ const CARRY_REASONS = new Set(['định kỳ', 'gần mép vùng phủ']);
 
 interface SampleRow {
   t: number;
-  data: string;
+  /** BLOB v2 (`sampleCodec`) hoặc TEXT JSON (mẫu cũ). */
+  data: Buffer | string;
 }
 
 /**
@@ -200,7 +202,7 @@ export class BookCollector {
       .all(this.opts.symbol, from, to) as SampleRow[];
     let start = 0;
     for (let i = 1; i < rows.length; i++) if (rows[i]!.t - rows[i - 1]!.t > 300) start = i;
-    return rows.slice(start).map(r => JSON.parse(r.data) as BookSample);
+    return rows.slice(start).map(r => decodeSample(r.data));
   }
 
   /** Mọi mẫu trong [from, to] (kể cả qua khoảng mất dữ liệu). */
@@ -208,7 +210,7 @@ export class BookCollector {
     const rows = this.opts.db
       .prepare('SELECT t, data FROM book_samples WHERE symbol = ? AND t >= ? AND t <= ? ORDER BY t')
       .all(this.opts.symbol, from, to) as SampleRow[];
-    return rows.map(r => JSON.parse(r.data) as BookSample);
+    return rows.map(r => decodeSample(r.data));
   }
 
   trades(from: number, to: number): BigTrade[] {
@@ -381,7 +383,7 @@ export class BookCollector {
     if (!s) return null;
     this.opts.db
       .prepare('INSERT OR REPLACE INTO book_samples (symbol, t, data) VALUES (?, ?, ?)')
-      .run(this.opts.symbol, s.t, JSON.stringify(s));
+      .run(this.opts.symbol, s.t, encodeSample(s));
     this.maybeEdgeResync(s.mid);
     return s;
   }
@@ -401,5 +403,6 @@ export class BookCollector {
     const cutoff = this.now() - this.opts.retainH * 3600;
     this.opts.db.prepare('DELETE FROM book_samples WHERE symbol = ? AND t < ?').run(this.opts.symbol, cutoff);
     this.opts.db.prepare('DELETE FROM big_trades WHERE symbol = ? AND t < ?').run(this.opts.symbol, cutoff);
+    incrementalVacuumOrderflow(this.opts.db);
   }
 }
