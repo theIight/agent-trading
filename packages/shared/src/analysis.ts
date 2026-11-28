@@ -86,7 +86,7 @@ export const scenarioSchema = z.object({
     .array(z.object({ time: unixSec, price }))
     .min(2)
     .max(12)
-    .describe('Đường giá dự kiến; điểm đầu nên là nến hiện tại, các điểm sau có thể ở tương lai'),
+    .describe('Đường giá dự kiến; điểm đầu = giá hiện tại (lastCloseTime, lastClose), các điểm sau có thể ở tương lai'),
   trigger: note.default(''),
   invalidation: price,
   note: note.default(''),
@@ -231,6 +231,43 @@ export const topDownStepSchema = z.object({
   note: note.default(''),
 });
 
+// ---------- Kế hoạch theo dõi (chỉ chế độ htf-scan của auto scan) ----------
+
+/** Chế độ phân tích: `standard` = như cũ; `htf-scan` = quét khung lớn, bắt buộc `watchPlan`; `ltf-followup` = khung nhỏ có bối cảnh HTF. */
+export const ANALYSIS_MODES = ['standard', 'htf-scan', 'ltf-followup'] as const;
+export type AnalysisMode = (typeof ANALYSIS_MODES)[number];
+export const isAnalysisMode = (v: unknown): v is AnalysisMode => typeof v === 'string' && (ANALYSIS_MODES as readonly string[]).includes(v);
+
+export const WATCH_DECISIONS = ['ANALYZE_NOW', 'WATCH', 'NO_TRADE'] as const;
+export type WatchDecision = (typeof WATCH_DECISIONS)[number];
+export const WATCH_TRIGGER_KINDS = ['ZONE_TOUCH', 'CLOSE_ABOVE', 'CLOSE_BELOW'] as const;
+export type WatchTriggerKind = (typeof WATCH_TRIGGER_KINDS)[number];
+export const WATCH_TRIGGER_TFS = ['15m', '1h', '4h'] as const;
+export const WATCH_INVALIDATION_TFS = ['1h', '4h', '1d'] as const;
+
+export const watchTriggerSchema = z.object({
+  kind: z.enum(WATCH_TRIGGER_KINDS).describe('ZONE_TOUCH = nến 1m chạm vùng [low, high]; CLOSE_ABOVE/CLOSE_BELOW = nến closeTf đã đóng vượt mức (low = high = mức)'),
+  low: price,
+  high: price,
+  closeTf: z.enum(WATCH_TRIGGER_TFS).optional().describe('Bắt buộc với CLOSE_*; thiếu thì dùng 1h'),
+  side: z.enum(['LONG', 'SHORT']).describe('Hướng setup kỳ vọng khi kích hoạt'),
+  note: note.default('').describe('Vì sao vùng này quan trọng, cần thấy gì ở khung nhỏ'),
+});
+
+export const watchInvalidationSchema = z.object({
+  kind: z.enum(['CLOSE_ABOVE', 'CLOSE_BELOW']),
+  price,
+  closeTf: z.enum(WATCH_INVALIDATION_TFS),
+  note: note.default(''),
+});
+
+export const watchPlanSchema = z.object({
+  decision: z.enum(WATCH_DECISIONS).describe('ANALYZE_NOW = phân tích khung nhỏ ngay; WATCH = chờ triggers; NO_TRADE = đứng ngoài tới lần quét sau'),
+  reason: z.string().min(1).max(600).describe('Lý do (tiếng Việt)'),
+  triggers: z.array(watchTriggerSchema).max(4).default([]).describe('WATCH cần ≥ 1; ANALYZE_NOW / NO_TRADE để rỗng'),
+  invalidations: z.array(watchInvalidationSchema).max(2).default([]).describe('Nến closeTf đóng vượt mức → huỷ kế hoạch, quét lại khung lớn'),
+});
+
 /** Dữ liệu agent nộp qua tool `submit_analysis`. */
 export const analysisSubmissionSchema = z.object({
   symbol: z.string().min(2).max(30),
@@ -252,6 +289,8 @@ export const analysisSubmissionSchema = z.object({
   tfConflicts: z.array(note).max(10).default([]),
   /** Chỉ khi phân tích có order flow (ảnh Bookmap hoặc Binance). */
   orderflow: orderflowSchema.optional(),
+  /** Chỉ chế độ `htf-scan` (bắt buộc); chế độ khác bị bỏ. */
+  watchPlan: watchPlanSchema.optional(),
 });
 
 export type AnalysisSubmissionInput = z.input<typeof analysisSubmissionSchema>;
@@ -269,6 +308,9 @@ export type RefinedEntry = z.output<typeof refinedEntrySchema>;
 export type TradeDecision = (typeof TRADE_DECISIONS)[number];
 export type Orderflow = z.output<typeof orderflowSchema>;
 export type OrderflowLevel = z.output<typeof orderflowLevelSchema>;
+export type WatchTrigger = z.output<typeof watchTriggerSchema>;
+export type WatchInvalidation = z.output<typeof watchInvalidationSchema>;
+export type WatchPlan = z.output<typeof watchPlanSchema>;
 
 /** Bản nộp sau khi validate: `action` luôn có (suy ra từ `tradePlan`). */
 export type ValidatedSubmission = Omit<AnalysisSubmission, 'action'> & { action: TradeAction };
@@ -281,11 +323,21 @@ export interface AnalysisResult extends Omit<ValidatedSubmission, 'tradePlan'> {
   createdAt: number;
   /** Các khung agent được giao, thứ tự top-down. */
   tfs: string[];
-  /** Thời điểm nến đóng cuối cùng của khung chính khi phân tích (anchor cho action/scenario). */
+  /** Giờ đóng (unix giây) của nến cho giá hiện tại khi nộp kết quả — nến 1m đã đóng gần nhất (anchor cho action/scenario). Bản ghi cũ: giờ mở nến đóng cuối của khung chính. */
   asOf: number;
   model?: string;
   /** Những chỗ validator đã sửa hoặc loại bỏ. */
   warnings: string[];
+}
+
+export type AnalysisErrorKind = 'RATE_LIMIT';
+
+export interface AnalysisAutoInfo {
+  laneId: string;
+  planId?: number;
+  triggerId?: number;
+  /** Lần chạy lại sau khi bị chặn hạn mức (không hoãn tiếp nếu lại bị chặn). */
+  retry?: boolean;
 }
 
 export type AnalysisStatus = 'RUNNING' | 'DONE' | 'FAILED' | 'CANCELED';
@@ -303,6 +355,16 @@ export interface AnalysisRecord {
   bookmap?: boolean;
   /** Nguồn order flow (thiếu: suy ra từ `bookmap`). */
   orderflowSource?: OrderflowSource;
+  /** Chế độ phân tích (thiếu = `standard`). */
+  mode?: AnalysisMode;
+  /** Phân tích do auto scan tạo. */
+  auto?: AnalysisAutoInfo;
+  /** Chi phí runner báo (USD), nếu có. */
+  costUsd?: number;
+  /** Phân loại lỗi khi FAILED: `RATE_LIMIT` = runner hết hạn mức / bị giới hạn tốc độ. */
+  errorKind?: AnalysisErrorKind;
+  /** Giờ mở lại hạn mức (ms) nếu đọc được từ thông báo lỗi. */
+  retryAt?: number;
   status: AnalysisStatus;
   createdAt: number;
   finishedAt?: number;

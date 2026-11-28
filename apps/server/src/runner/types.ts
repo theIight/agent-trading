@@ -1,4 +1,4 @@
-import type { InstrumentInfo, RunnerId, RunnerModel, TfPlanEntry, Timeframe } from '@wca/shared';
+import type { AnalysisMode, InstrumentInfo, RunnerId, RunnerModel, TfPlanEntry, Timeframe } from '@wca/shared';
 
 export interface AgentRunRequest {
   analysisId: string;
@@ -15,6 +15,10 @@ export interface AgentRunRequest {
   model?: string;
   /** Nguồn dữ liệu / loại volume của symbol (vàng OANDA: tick volume). */
   instrument?: InstrumentInfo;
+  /** Chế độ phân tích (thiếu = standard). */
+  mode?: AnalysisMode;
+  /** Bối cảnh HTF cho ltf-followup. */
+  followupContext?: string;
 }
 
 export interface AgentRunHooks {

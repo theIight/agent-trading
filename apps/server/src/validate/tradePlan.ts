@@ -4,11 +4,11 @@ import { tfSeconds, type Timeframe, type TopDownStep, type TradeAction, type Tra
 // rồi hạ cấp quyết định nếu không còn setup hợp lệ. Thuần tuý, không I/O.
 
 export interface TradePlanContext {
-  /** Giá đóng cửa nến đã đóng gần nhất của khung chính. */
+  /** Giá hiện tại = close nến 1m đã đóng gần nhất (không có → close nến khung chính). */
   lastClose: number;
   /** ATR14 khung chính (dung sai xác định giá có nằm trong vùng entry). */
   atr: number;
-  /** Open time nến đóng gần nhất của khung chính. */
+  /** Giờ đóng của nến cho `lastClose` (unix giây). */
   asOf: number;
   minRiskReward: number;
   scenarioNames: readonly string[];

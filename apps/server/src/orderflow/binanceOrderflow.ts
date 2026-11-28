@@ -31,7 +31,30 @@ export interface OrderflowSource {
   status(): CollectorStatus;
 }
 
+/** Đầu vào phần tính nặng của bản live (đã chuẩn bị ở tiến trình chính: nến + basis cần mạng). */
+export interface LiveComputeRequest {
+  symbol: string;
+  now: number;
+  appPrice: number | null;
+  candles: SpotCandle[];
+  offset: number;
+}
+
+/** Kết quả phần nặng: snapshot (chưa có ghi chú theo trạng thái socket) + tường thô (chưa quy đổi giá). */
+export interface LiveComputeResult {
+  base: BinanceOrderflowSnapshot;
+  segments: WallSegment[];
+}
+
+/** Nơi chạy phần tính nặng (worker thread); lỗi / quá hạn → `live()` tự tính tại chỗ. */
+export interface LiveRunner {
+  compute(req: LiveComputeRequest): Promise<LiveComputeResult>;
+}
+
 export interface BinanceOrderflowOptions {
+  /** Có → `live()` đẩy phần tính nặng sang đây thay vì chặn event loop. */
+  liveRunner?: LiveRunner;
+  log?: (msg: string) => void;
   collectors: Record<string, OrderflowSource>;
   /** Symbol chart → nguồn Binance; thiếu = spot cùng tên. */
   sources?: Record<string, OrderflowSourceRef>;
@@ -268,11 +291,14 @@ export class BinanceOrderflow {
     const hit = this.liveCache.get(symbol);
     if (hit && now - hit.at < LIVE_CACHE_SEC) return hit.snap;
     const snap = appPrice().then(async p => {
-      const base = await this.snapshot(symbol, p);
-      const basis = await this.basisFn(symbol, base.asOf);
-      const segs = await this.wallSegments(symbol, base.asOf);
+      const at = this.now();
+      const candles = await this.spotCandles(symbol, at);
+      const basis = await this.basisFn(symbol, at);
+      const req: LiveComputeRequest = { symbol, now: at, appPrice: p, candles, offset: basis.current };
+      const res = await this.runLive(req);
+      const base = this.withSnapshotNotes(res.base, symbol, basis.fallback);
       // Tường đã kết thúc: basis lúc kết thúc → giá cố định mãi; tường còn tồn tại: basis hiện tại.
-      const wallSegments = segs.map(sg => ({
+      const wallSegments = res.segments.map(sg => ({
         ...sg,
         price: roundPrice(sg.sourcePrice - (sg.end === null ? base.offset : basis.at(sg.end)), sg.sourcePrice),
       }));
@@ -283,34 +309,70 @@ export class BinanceOrderflow {
     return snap;
   }
 
+  private async runLive(req: LiveComputeRequest): Promise<LiveComputeResult> {
+    const runner = this.opts.liveRunner;
+    if (!runner) return this.computeLive(req);
+    try {
+      return await runner.compute(req);
+    } catch (err) {
+      this.opts.log?.(`[orderflow] worker lỗi (${req.symbol}): ${(err as Error).message} → tính tại chỗ`);
+      return this.computeLive(req);
+    }
+  }
+
+  /**
+   * Phần tính nặng của bản live: đọc mẫu sổ lệnh + lệnh lớn từ SQLite, dựng snapshot và cập nhật lịch sử tường.
+   * Đồng bộ, không dùng mạng → chạy được trong worker thread (instance riêng, cache riêng).
+   */
+  computeLive(req: LiveComputeRequest): LiveComputeResult {
+    const base = this.buildBase(req.symbol, req.now, req.appPrice, req.candles, req.offset);
+    let tracker = this.wallTrackers.get(req.symbol);
+    if (!tracker) {
+      tracker = new WallTracker({ bucket: this.opts.buckets[req.symbol] ?? 10, minSize: this.opts.wallMin?.[req.symbol] ?? 0 });
+      this.wallTrackers.set(req.symbol, tracker);
+    }
+    tracker.push(this.historySamples(req.symbol, req.now), req.candles);
+    return { base, segments: tracker.segments(req.now - WALL_HISTORY_H * 3600) };
+  }
+
   /** Bản tóm tắt order flow tại `now`; quy đổi bằng basis ổn định; `appPrice` = giá chart lúc đó (tham khảo). */
   async snapshot(symbol: string, appPrice: number | null): Promise<BinanceOrderflowSnapshot> {
+    if (!this.opts.collectors[symbol]) throw new Error(`Chưa bật order flow Binance cho ${symbol}`);
+    const now = this.now();
+    const candles = await this.spotCandles(symbol, now);
+    const basis = await this.basisFn(symbol, now);
+    return this.withSnapshotNotes(this.buildBase(symbol, now, appPrice, candles, basis.current), symbol, basis.fallback);
+  }
+
+  /** Dựng snapshot từ dữ liệu đã có (đồng bộ, không mạng). */
+  private buildBase(symbol: string, now: number, appPrice: number | null, candles: SpotCandle[], offset: number): BinanceOrderflowSnapshot {
     const src = this.opts.collectors[symbol];
     if (!src) throw new Error(`Chưa bật order flow Binance cho ${symbol}`);
     const ref = this.source(symbol);
-    const now = this.now();
-    const candles = await this.spotCandles(symbol, now);
-    const bucket = this.opts.buckets[symbol] ?? 10;
-    const basis = await this.basisFn(symbol, now);
-    const snap = buildSnapshot({
+    return buildSnapshot({
       symbol,
       venue: venueLabel(ref),
       unit: sizeUnit(ref.symbol),
       now,
-      bucket,
+      bucket: this.opts.buckets[symbol] ?? 10,
       samples: this.bookWindowSamples(symbol, now),
       candles,
       trades: src.trades(now - TRADE_WINDOW_H * 3600, now),
       appPrice,
       absorptionMinQty: this.opts.absorptionQty[symbol] ?? Number.POSITIVE_INFINITY,
-      offset: basis.current,
+      offset,
     });
-    if (basis.fallback) snap.notes.push(`Chưa đủ dữ liệu nến chart để tính basis — dùng offset dự phòng ${basis.current}`);
-    const st = src.status();
-    if (ref.market === 'futures' && st.coverHigh > st.coverLow) {
+  }
+
+  /** Ghi chú phụ thuộc trạng thái socket / basis (chỉ tiến trình chính biết) gắn vào snapshot. */
+  private withSnapshotNotes(snap: BinanceOrderflowSnapshot, symbol: string, basisFallback: boolean): BinanceOrderflowSnapshot {
+    const out = { ...snap, notes: [...snap.notes] };
+    if (basisFallback) out.notes.push(`Chưa đủ dữ liệu nến chart để tính basis — dùng offset dự phòng ${snap.offset}`);
+    const st = this.opts.collectors[symbol]?.status();
+    if (st && this.source(symbol).market === 'futures' && st.coverHigh > st.coverLow) {
       const half = roundPrice((st.coverHigh - st.coverLow) / 2, st.coverHigh);
-      snap.notes.push(`Sổ lệnh futures chỉ phủ khoảng ±${half} quanh giá (snapshot 1000 mức); tường xa hơn không thấy được`);
+      out.notes.push(`Sổ lệnh futures chỉ phủ khoảng ±${half} quanh giá (snapshot 1000 mức); tường xa hơn không thấy được`);
     }
-    return snap;
+    return out;
   }
 }

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { ChartAlert } from '@wca/shared';
-import { createChartAlert, deleteChartAlert, fetchChartAlerts } from '../api/client.ts';
+import { createChartAlert, deleteChartAlert, fetchChartAlerts, updateChartAlertPrice } from '../api/client.ts';
 import { playAlertSound } from '../chart/sound.ts';
 
 interface ChartAlertsState {
@@ -23,9 +23,14 @@ interface ChartAlertsState {
     opacity: number;
     note?: string;
   }) => Promise<ChartAlert>;
+  /** Dời giá: cập nhật ngay trên chart, lỗi → về giá cũ và ném lỗi. */
+  moveAlert: (id: string, price: number) => Promise<void>;
   removeAlert: (id: string) => Promise<void>;
   onTriggered: (alert: ChartAlert, triggerPrice: number) => void;
 }
+
+/** Lượt dời mới nhất của từng alert: bỏ phản hồi của lượt cũ khi kéo liên tiếp. */
+const moveSeq = new Map<string, number>();
 
 export const useChartAlertsStore = create<ChartAlertsState>((set, get) => ({
   currentSymbol: null,
@@ -61,6 +66,26 @@ export const useChartAlertsStore = create<ChartAlertsState>((set, get) => ({
       }));
     }
     return alert;
+  },
+
+  moveAlert: async (id, price) => {
+    const prev = get().alerts.find(a => a.id === id);
+    if (!prev) return;
+    const seq = (moveSeq.get(id) ?? 0) + 1;
+    moveSeq.set(id, seq);
+    const put = (alert: ChartAlert) => set(s => ({ alerts: s.alerts.map(a => (a.id === id ? alert : a)) }));
+    put({ ...prev, price, triggeredAt: null });
+    try {
+      const saved = await updateChartAlertPrice(id, price);
+      if (moveSeq.get(id) === seq) put(saved);
+    } catch (err) {
+      if (moveSeq.get(id) === seq) {
+        put(prev);
+        // Đồng bộ lại với server (alert đã kích hoạt / bị xoá ở tab khác).
+        if (get().currentSymbol === prev.symbol) void get().loadAlerts(prev.symbol);
+      }
+      throw err;
+    }
   },
 
   removeAlert: async (id: string) => {

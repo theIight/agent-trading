@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { CHART_ALERT_NOTE_MAX } from '@wca/shared';
 import { useChartAlertsStore } from '../store/useChartAlertsStore.ts';
 import { hexToRgba } from '../chart/sound.ts';
 
@@ -21,12 +22,14 @@ export function ChartAlertDialog({ symbol }: Props) {
   const [type, setType] = useState<'once' | 'every'>('once');
   const [color, setColor] = useState('#f59e0b');
   const [opacity, setOpacity] = useState(0.8);
+  const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (dialogPrice !== null) {
       setPriceStr(String(dialogPrice));
+      setNote('');
       inputRef.current?.focus();
       inputRef.current?.select();
     }
@@ -50,6 +53,7 @@ export function ChartAlertDialog({ symbol }: Props) {
         type,
         color,
         opacity,
+        ...(note.trim() ? { note: note.trim() } : {}),
       });
       setToast({ text: `Đã đặt alert giá ${p} cho ${symbol}` });
       closeDialog();
@@ -83,6 +87,19 @@ export function ChartAlertDialog({ symbol }: Props) {
               value={priceStr}
               onChange={e => setPriceStr(e.target.value)}
               required
+            />
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="alert-note">Ghi chú (tuỳ chọn):</label>
+            <input
+              id="alert-note"
+              type="text"
+              className="chart-alert-input chart-alert-note"
+              value={note}
+              maxLength={CHART_ALERT_NOTE_MAX}
+              placeholder="vd: test lại Creek 4H"
+              onChange={e => setNote(e.target.value)}
             />
           </div>
 

@@ -753,6 +753,43 @@ button, input { font: inherit; color: inherit; }
 }
 .btn-submit:hover { opacity: 0.9; }
 
+.chart-alert-note { font-weight: 400; font-size: 13px; }
+
+/* Trỏ / kéo line alert */
+.chart.alert-hover,
+.chart.alert-hover * { cursor: ns-resize !important; }
+.chart-alert-tip {
+  position: absolute;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 280px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.chart-alert-tip span { color: var(--muted); }
+.chart-menu .menu-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 260px;
+  padding: 6px 12px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.chart-menu .menu-head span { color: var(--muted); }
+
 /* Badge danh sách alert trên biểu đồ */
 .chart-alerts-badge-wrap {
   position: absolute;

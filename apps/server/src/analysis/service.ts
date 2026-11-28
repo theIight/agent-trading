@@ -6,11 +6,14 @@ import {
   BOOKMAP_IMAGE_ROLES,
   bookmapInstrumentLabel,
   buildTfPlan,
+  isAnalysisMode,
   isRunnerId,
   isTimeframe,
   tfSeconds,
   normalizeSymbol,
   normalizeTfInput,
+  type AnalysisAutoInfo,
+  type AnalysisMode,
   type RunnerId,
   type RunnerInfo,
   type InstrumentInfo,
@@ -27,6 +30,7 @@ import type { KlineService } from '../market/klineService.ts';
 import type { AgentRunner } from '../runner/types.ts';
 import { imageStatus, inspectImage, type BookmapImageFile, type BookmapImageStatus } from './bookmapSource.ts';
 import { referencedTfs, validateSubmission } from '../validate/index.ts';
+import { detectRateLimit } from '../runner/limits.ts';
 import type { AnalysisRepo } from './repo.ts';
 import type { BinanceOrderflow } from '../orderflow/binanceOrderflow.ts';
 import type { LiquidationService } from '../liquidation/service.ts';
@@ -46,6 +50,12 @@ export interface StartInput {
   bookmap?: BookmapInput;
   /** Dùng order flow Binance (server tự tính), chỉ cho symbol bật collector. */
   orderflow?: boolean;
+  /** Chế độ phân tích (mặc định `standard`); auto scan dùng `htf-scan` / `ltf-followup`. */
+  mode?: unknown;
+  /** Bối cảnh HTF cho `ltf-followup` (server tự dựng, ≤ 2000 ký tự). */
+  followupContext?: string;
+  /** Phân tích do auto scan tạo. */
+  auto?: AnalysisAutoInfo;
 }
 
 export interface BookmapInput {
@@ -79,11 +89,27 @@ export interface ServiceOptions {
   binanceOrderflow?: BinanceOrderflow;
   liquidation?: LiquidationService;
   volumeAgg?: VolumeAggService;
+  /** true = mỗi runner một hàng đợi (các runner khác nhau chạy song song); false = 1 job/lần cho mọi runner. */
+  parallelRunners?: boolean;
+  /** Khoảng cách tối đa (% giá) của mức trong watchPlan (htf-scan). */
+  watchMaxDistPct?: number;
 }
 
 /** Không có ngưỡng cho symbol → coi như không giới hạn (không cảnh báo lệch offset). */
 const NO_TOLERANCE = 1e12;
 const BOOKMAP_EXT = { png: 'png', jpeg: 'jpg' } as const;
+
+/** Giá kèm giờ đóng nến (unix giây). */
+interface RefPrice {
+  price: number;
+  time: number;
+}
+
+/** Close + giờ đóng của nến cuối (mọi nến truyền vào đã đóng). */
+function refOf(candles: readonly Candle[], tf: Timeframe): RefPrice | null {
+  const last = candles.at(-1);
+  return last ? { price: last.close, time: last.time + tfSeconds(tf) } : null;
+}
 
 interface PendingBookmap {
   offset: number;
@@ -106,6 +132,8 @@ interface Job {
     hasBookmap: boolean;
     hasBinanceOrderflow: boolean;
     model?: string;
+    mode?: AnalysisMode;
+    followupContext?: string;
   };
   /** Ảnh Bookmap được copy khi job bắt đầu chạy (ảnh mới nhất dù phải chờ hàng đợi). */
   bookmap?: PendingBookmap;
@@ -118,13 +146,14 @@ export class ServiceError extends Error {
 }
 
 /**
- * Điều phối phân tích: tạo bản ghi, chạy agent tuần tự (1 job/lần), nhận kết quả từ MCP,
+ * Điều phối phân tích: tạo bản ghi, chạy agent (1 job/lần cho mỗi runner khi `parallelRunners`, không thì 1 job/lần toàn cục), nhận kết quả từ MCP,
  * validate và phát sự kiện tiến trình (SSE).
  */
 export class AnalysisService {
   private readonly bus = new EventEmitter();
   private readonly queue: Job[] = [];
-  private current: { id: string; abort: AbortController } | null = null;
+  /** Job đang chạy theo khoá hàng đợi (runner, hoặc `*` khi không song song). */
+  private readonly running = new Map<string, { id: string; abort: AbortController }>();
   private models = new Map<string, string>();
   private readonly runners = new Map<RunnerId, AgentRunner>();
   private readonly defaultRunner: RunnerId;
@@ -192,6 +221,10 @@ export class AnalysisService {
     if (model && !/^[\w.:/-]{1,80}$/.test(model)) throw new ServiceError('Tên model không hợp lệ');
     const planRes = buildTfPlan(input.primaryTf, input.contextTfs ?? [], this.opts.maxTfs);
     if (!planRes.ok) throw new ServiceError(planRes.error);
+    const mode: AnalysisMode = input.mode === undefined ? 'standard' : isAnalysisMode(input.mode) ? input.mode : (() => {
+      throw new ServiceError(`Chế độ phân tích không hợp lệ: ${String(input.mode)}`);
+    })();
+    const followupContext = mode === 'ltf-followup' ? input.followupContext?.slice(0, 2000) || undefined : undefined;
     const id = randomUUID();
     const primaryTf = input.primaryTf as Timeframe;
     if (input.bookmap && input.orderflow) throw new ServiceError('Chọn một nguồn order flow: ảnh Bookmap hoặc Binance');
@@ -220,8 +253,10 @@ export class AnalysisService {
       model,
       ...(bookmap ? { bookmap: true, orderflowSource: 'bookmap-image' as const } : {}),
       ...(binanceOf ? { orderflowSource: 'binance' as const } : {}),
+      ...(mode !== 'standard' ? { mode } : {}),
+      ...(input.auto ? { auto: input.auto } : {}),
     };
-    this.repo.create(rec);
+    this.repo.create({ ...rec, ...(followupContext ? { context: followupContext } : {}) });
     this.queue.push({
       id,
       runner: runnerId,
@@ -233,11 +268,14 @@ export class AnalysisService {
         hasBookmap: Boolean(bookmap),
         hasBinanceOrderflow: binanceOf,
         model,
+        ...(mode !== 'standard' ? { mode } : {}),
+        ...(followupContext ? { followupContext } : {}),
       },
       ...(bookmap ? { bookmap } : {}),
     });
-    if (this.current) this.emitStep(id, `Đang chờ: còn ${this.queue.length} phân tích phía trước`);
-    void this.pump();
+    this.pump();
+    const ahead = this.queue.filter(j => j.id !== id && this.queueKey(j) === this.queueKey({ runner: runnerId })).length;
+    if (this.queue.some(j => j.id === id)) this.emitStep(id, `Đang chờ: còn ${ahead + 1} phân tích phía trước (${runner.label})`);
     return rec;
   }
 
@@ -465,8 +503,9 @@ export class AnalysisService {
   }
 
   cancel(id: string): boolean {
-    if (this.current?.id === id) {
-      this.current.abort.abort();
+    const run = [...this.running.values()].find(r => r.id === id);
+    if (run) {
+      run.abort.abort();
       return true;
     }
     const idx = this.queue.findIndex(j => j.id === id);
@@ -478,21 +517,36 @@ export class AnalysisService {
     return false;
   }
 
-  /** Phân tích đang chạy + id đang chờ theo thứ tự hàng đợi. */
-  queueSnapshot(): { running: string | null; queued: string[] } {
-    return { running: this.current?.id ?? null, queued: this.queue.map(j => j.id) };
+  /** Các phân tích đang chạy + id đang chờ theo thứ tự hàng đợi. */
+  queueSnapshot(): { running: string[]; queued: string[] } {
+    return { running: [...this.running.values()].map(r => r.id), queued: this.queue.map(j => j.id) };
   }
 
   isBusy(): boolean {
-    return Boolean(this.current) || this.queue.length > 0;
+    return this.running.size > 0 || this.queue.length > 0;
   }
 
-  private async pump(): Promise<void> {
-    if (this.current) return;
-    const job = this.queue.shift();
-    if (!job) return;
-    const abort = new AbortController();
-    this.current = { id: job.id, abort };
+  private queueKey(job: Pick<Job, 'runner'>): string {
+    return this.opts.parallelRunners ? job.runner : '*';
+  }
+
+  /** Khởi chạy mọi job đầu hàng có khoá hàng đợi đang rảnh. */
+  private pump(): void {
+    for (let i = 0; i < this.queue.length; ) {
+      const job = this.queue[i]!;
+      const key = this.queueKey(job);
+      if (this.running.has(key)) {
+        i++;
+        continue;
+      }
+      this.queue.splice(i, 1);
+      const abort = new AbortController();
+      this.running.set(key, { id: job.id, abort });
+      void this.runJob(job, key, abort);
+    }
+  }
+
+  private async runJob(job: Job, key: string, abort: AbortController): Promise<void> {
     const runner = this.runners.get(job.runner)!;
     const modelLabel = job.req.model ?? runner.defaultModel ?? 'model mặc định';
     this.emit({ kind: 'status', analysisId: job.id, status: 'RUNNING', message: `Khởi chạy ${runner.label} · ${modelLabel}` });
@@ -517,6 +571,7 @@ export class AnalysisService {
           onModel: model => this.models.set(job.id, `${runner.id} · ${model}`),
         },
       );
+      if (outcome.costUsd !== undefined && Number.isFinite(outcome.costUsd)) this.repo.setCost(job.id, outcome.costUsd);
       const rec = this.repo.get(job.id);
       if (rec?.status === 'RUNNING') {
         // Agent kết thúc mà chưa nộp kết quả hợp lệ.
@@ -530,9 +585,9 @@ export class AnalysisService {
     } catch (err) {
       this.finish(job.id, 'FAILED', { error: (err as Error).message });
     } finally {
-      this.current = null;
+      this.running.delete(key);
       this.models.delete(job.id);
-      void this.pump();
+      this.pump();
     }
   }
 
@@ -541,7 +596,8 @@ export class AnalysisService {
   }
 
   private finish(id: string, status: 'DONE' | 'FAILED' | 'CANCELED', payload: { result?: AnalysisResult; error?: string }): void {
-    this.repo.finish(id, status, payload);
+    const limit = status === 'FAILED' ? detectRateLimit(payload.error) : null;
+    this.repo.finish(id, status, { ...payload, ...(limit ? { errorKind: 'RATE_LIMIT' as const, ...(limit.resetAt !== undefined ? { retryAt: limit.resetAt } : {}) } : {}) });
     const record = this.repo.get(id);
     this.emit({ kind: 'status', analysisId: id, status, message: payload.error });
     if (record) this.emit({ kind: 'result', analysisId: id, record });
@@ -553,6 +609,7 @@ export class AnalysisService {
     if (!rec) throw new ServiceError('Không tìm thấy analysisId', 404);
     const planRes = buildTfPlan(rec.primaryTf, rec.tfs.filter(tf => tf !== rec.primaryTf));
     if (!planRes.ok) throw new ServiceError(planRes.error, 500);
+    const ref = await this.refPrice(rec.symbol, rec.primaryTf as Timeframe);
     return {
       analysisId: rec.id,
       symbol: rec.symbol,
@@ -561,11 +618,21 @@ export class AnalysisService {
       topDownOrder: planRes.plan,
       barsPerTf: this.opts.barsPerTf,
       hasScreenshot: fs.existsSync(this.screenshotPath(rec.id)),
-      lastClose: await this.lastClose(rec.symbol, rec.primaryTf as Timeframe),
+      lastClose: ref?.price ?? null,
+      lastCloseTime: ref?.time ?? null,
       instrument: this.opts.instrumentOf?.(rec.symbol),
       minRiskReward: this.opts.minRiskReward ?? 2,
       bookmap: await this.bookmapRequestInfo(rec.id, rec.symbol),
       orderflow: this.orderflowRequestInfo(rec.id),
+      mode: rec.mode ?? 'standard',
+      ...(rec.mode === 'htf-scan'
+        ? {
+            watchPlanRequired:
+              'Chế độ htf-scan: bắt buộc nộp `watchPlan` (decision ANALYZE_NOW / WATCH / NO_TRADE, triggers, invalidations) — xem mục "Chế độ quét khung lớn" trong system prompt.',
+            watchMaxDistPct: this.opts.watchMaxDistPct ?? 12,
+          }
+        : {}),
+      ...(rec.mode === 'ltf-followup' ? { followupContext: this.repo.context(rec.id) ?? '' } : {}),
     };
   }
 
@@ -593,13 +660,26 @@ export class AnalysisService {
     };
   }
 
-  private async lastClose(symbol: string, tf: Timeframe): Promise<number | null> {
+  private async lastClosed(symbol: string, tf: Timeframe): Promise<RefPrice | null> {
     try {
       const res = await this.klines.getKlines({ symbol, tf, limit: 2, closedOnly: true });
-      return res.candles.at(-1)?.close ?? null;
+      return refOf(res.candles, tf);
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Giá hiện tại: close nến 1m đã đóng gần nhất, không phụ thuộc khung chính (nến 1h/4h đóng có thể cũ hàng giờ).
+   * Không có 1m, hoặc 1m cũ hơn khung chính (cache khi sàn lỗi) → close khung chính. `primaryBars` = nến khung chính đã nạp sẵn.
+   */
+  private async refPrice(symbol: string, primaryTf: Timeframe, primaryBars?: readonly Candle[]): Promise<RefPrice | null> {
+    const [m1, primary] = await Promise.all([
+      this.lastClosed(symbol, '1m'),
+      primaryBars ? refOf(primaryBars, primaryTf) : this.lastClosed(symbol, primaryTf),
+    ]);
+    if (!m1 || !primary) return m1 ?? primary;
+    return m1.time >= primary.time ? m1 : primary;
   }
 
   screenshotPath(id: string): string {
@@ -660,7 +740,20 @@ export class AnalysisService {
     const bookmap = bmMeta ? { ...bmMeta, maxAgeSec: (this.opts.bookmap?.maxAgeMin ?? 30) * 60 } : undefined;
     const ofSnap = analysisId ? this.readOrderflowSnapshot(analysisId) : null;
     const binance = ofSnap ? { snapshot: ofSnap, cvdText: cvdText(ofSnap.cvd, ofSnap.unit) } : undefined;
-    const outcome = validateSubmission(raw, { symbol, primaryTf, plan, candlesByTf, minRiskReward: this.opts.minRiskReward, bookmap, binance });
+    const mode = rec?.mode ?? 'standard';
+    const ref = await this.refPrice(symbol, primaryTf, candlesByTf[primaryTf] ?? []);
+    const outcome = validateSubmission(raw, {
+      symbol,
+      primaryTf,
+      plan,
+      candlesByTf,
+      minRiskReward: this.opts.minRiskReward,
+      bookmap,
+      binance,
+      mode,
+      ...(ref ? { refPrice: ref.price, refTime: ref.time } : {}),
+      watchMaxDistPct: this.opts.watchMaxDistPct,
+    });
     if (!outcome.ok) {
       if (analysisId) this.emitStep(analysisId, `Kết quả bị từ chối (${outcome.errors.length} lỗi), agent đang sửa`);
       return outcome;
@@ -675,7 +768,7 @@ export class AnalysisService {
       id,
       createdAt: Date.now(),
       tfs: plan.map(p => p.tf),
-      asOf: candlesByTf[primaryTf]?.at(-1)?.time ?? Math.floor(Date.now() / 1000),
+      asOf: ref?.time ?? Math.floor(Date.now() / 1000),
       model: this.models.get(id) ?? (analysisId ? rec?.runner : 'agent tương tác (Claude Code / agy)'),
       warnings: [...filled, ...outcome.warnings],
     };

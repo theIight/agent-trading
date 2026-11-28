@@ -28,6 +28,19 @@ export function buildUserPrompt(req: AgentRunRequest): string {
     ...(req.hasBinanceOrderflow
       ? ['Có order flow Binance (server tự tính từ sổ lệnh/lệnh khớp): gọi get_orderflow sau khi đã phân tích khung lớn, làm theo mục "Order flow Binance" trong system prompt và nộp `orderflow` chỉ gồm summary + cvd.']
       : []),
+    ...(req.mode === 'htf-scan'
+      ? [
+          'CHẾ ĐỘ htf-scan (auto scan hằng ngày): làm theo mục "Chế độ quét khung lớn (htf-scan)" trong system prompt. Bắt buộc nộp `watchPlan` (ANALYZE_NOW / WATCH / NO_TRADE + triggers + invalidations); server dùng nó để quyết định khi nào phân tích khung nhỏ.',
+        ]
+      : []),
+    ...(req.mode === 'ltf-followup'
+      ? [
+          'CHẾ ĐỘ ltf-followup (auto scan): làm theo mục "Chế độ khung nhỏ có bối cảnh (ltf-followup)" trong system prompt. Không phân tích lại 1W/1D; bối cảnh khung lớn đã có bên dưới.',
+          '--- Bối cảnh khung lớn ---',
+          req.followupContext ?? '(không có)',
+          '--- Hết bối cảnh ---',
+        ]
+      : []),
     '',
     `Làm theo quy trình trong system prompt rồi gọi submit_analysis với analysisId="${req.analysisId}".`,
   ].join('\n');

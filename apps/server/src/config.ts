@@ -221,10 +221,28 @@ export const config = {
   snapshotWebUrl: (process.env.SNAPSHOT_WEB_URL || 'http://127.0.0.1:5173').replace(/\/+$/, ''),
   /** Channel Playwright: `chrome` = Chrome đã cài; rỗng = Chromium của Playwright. */
   snapshotChromeChannel: process.env.SNAPSHOT_CHROME_CHANNEL === undefined ? 'chrome' : process.env.SNAPSHOT_CHROME_CHANNEL || undefined,
+  /** `1` (mặc định) = tính order flow live (`/levels`) trong worker thread, không chặn event loop; `0` = tính tại chỗ. */
+  orderflowWorker: process.env.ORDERFLOW_WORKER !== '0',
   /** Canh giá chạm vùng entry của setup (crypto, phân tích mới nhất mỗi symbol); `0` = tắt. */
   priceAlerts: process.env.PRICE_ALERTS !== '0',
   /** Hạn alert khi setup không có `validUntil` (giờ). */
   priceAlertMaxAgeH: Math.max(1, int('PRICE_ALERT_MAX_AGE_H', 72)),
+  /** `1` (mặc định) = mỗi runner một hàng đợi, runner khác nhau chạy song song; `0` = 1 phân tích/lần cho mọi runner. */
+  agentParallelRunners: process.env.AGENT_PARALLEL_RUNNERS !== '0',
+  /** Auto scan: quét khung lớn theo lịch + phân tích khung nhỏ khi trigger kích hoạt. `1` = bật. */
+  autoscan: process.env.AUTOSCAN === '1',
+  autoscanSymbols: (process.env.AUTOSCAN_SYMBOLS ?? 'BTCUSDT').split(',').map(s => s.trim().toUpperCase()).filter(Boolean),
+  /** `runner[:model]`, phân tách dấu phẩy; mỗi mục là một lane độc lập. */
+  autoscanLanes: process.env.AUTOSCAN_LANES ?? 'claude-code,agy:gemini-4-argon-medium',
+  /** Giờ quét HTF (UTC, HH:MM): 00:02 = 07:02 giờ VN, ngay sau khi nến 1D/4H đóng. */
+  autoscanTimeUtc: process.env.AUTOSCAN_TIME_UTC ?? '00:02',
+  autoscanLtfMaxPerDay: Math.max(0, int('AUTOSCAN_LTF_MAX_PER_DAY', 4)),
+  autoscanLtfCooldownMin: Math.max(0, int('AUTOSCAN_LTF_COOLDOWN_MIN', 60)),
+  autoscanHtfRerunMax: Math.max(0, int('AUTOSCAN_HTF_RERUN_MAX', 1)),
+  /** Mức trong watchPlan cách giá hiện tại tối đa bấy nhiêu % (htf-scan). */
+  autoscanMaxDistPct: num('AUTOSCAN_MAX_DIST_PCT', 12),
+  /** Hết hạn mức mà không đọc được giờ mở lại → tạm dừng lane bấy nhiêu phút. */
+  autoscanLimitPauseMin: Math.max(1, int('AUTOSCAN_LIMIT_PAUSE_MIN', 60)),
   /** Cache klines trong bộ nhớ (ms) để tránh gọi Binance liên tục. */
   klineMemoryTtlMs: int('KLINE_MEMORY_TTL_MS', 5_000),
 };

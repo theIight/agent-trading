@@ -191,3 +191,130 @@ describe('nhãn dải thanh khoản heatmap sổ lệnh', () => {
     expect(sanitizeDisplay({ bookHeatLabels: 4.4 }).bookHeatLabels).toBe(4);
   });
 });
+
+// ---------- Tối ưu vẽ heatmap (zoom ra / kéo) ----------
+import { groupVisibleCols, heatIxRange, heatLayers, makeYMap, mergeColsMax, sortedCellQtys } from '../apps/web/src/overlays/bookHeatmapModel.ts';
+
+/** Bản tham chiếu = thuật toán cũ (mảng thường + filter + sort). */
+function refQtys(h: BookHeatmap, view?: { c0: number; c1: number; low: number; high: number }): number[] {
+  const qs: number[] = [];
+  const c0 = view ? Math.max(0, view.c0) : 0;
+  const c1 = view ? Math.min(h.data.length - 1, view.c1) : h.data.length - 1;
+  for (let ci = c0; ci <= c1; ci++) {
+    const flat = h.data[ci] ?? [];
+    const shift = h.shift[ci] ?? 0;
+    for (let i = 0; i + 1 < flat.length; i += 2) {
+      if (view) {
+        const low = flat[i]! * h.bucket - shift;
+        if (low + h.bucket < view.low || low > view.high) continue;
+      }
+      qs.push(flat[i + 1]!);
+    }
+  }
+  return qs.sort((a, b) => a - b);
+}
+
+function rnd(seed: number) {
+  let x = seed;
+  return () => ((x = (x * 1664525 + 1013904223) % 4294967296) / 4294967296);
+}
+
+function bigHeat(cols = 60, cells = 80): BookHeatmap {
+  const r = rnd(7);
+  const ts = Array.from({ length: cols }, (_, i) => 6000 + i * 60);
+  return H(ts, {
+    shift: ts.map((_, i) => 30 + (i % 5)),
+    data: ts.map(() => Array.from({ length: cells }, (_, j) => [7000 + j, Math.round(r() ** 3 * 5000) / 100]).flat()),
+  });
+}
+
+describe('tối ưu vẽ heatmap', () => {
+  it('sortedCellQtys ≡ thuật toán cũ (toàn bộ và theo vùng nhìn)', () => {
+    const h = bigHeat();
+    expect(Array.from(sortedCellQtys(h))).toEqual(refQtys(h));
+    const view = { c0: 10, c1: 40, low: 7000 * 10 - 30 + 100, high: 7000 * 10 + 500 };
+    expect(Array.from(sortedCellQtys(h, view))).toEqual(refQtys(h, view));
+    expect(sortedCellQtys(H([]), undefined).length).toBe(0);
+  });
+
+  it('heatScale / heatStats dùng mảng đã sort chung cho cùng kết quả, kể cả khi có ngưỡng khối lượng tối thiểu', () => {
+    const h = bigHeat();
+    const view = { c0: 5, c1: 50, low: 7000 * 10 - 30 + 50, high: 7000 * 10 + 600 };
+    const qs = sortedCellQtys(h, view);
+    for (const [pct, minQty] of [[0, 0], [30, 0], [0, 5], [50, 12.5], [90, 1000]] as const) {
+      expect(heatScale(h, pct, view, minQty, qs)).toEqual(heatScale(h, pct, view, minQty));
+    }
+    expect(heatStats(h, view, qs)).toEqual(heatStats(h, view));
+    // Ngưỡng lọc ≡ cách cũ (filter trên mảng đã sort).
+    const old = refQtys(h, view).filter(q => q >= 5);
+    expect(heatScale(h, 0, view, 5, qs).steps[0]).toBe(old[0]);
+    expect(heatScale(h, 0, view, 5, qs).steps[100]).toBe(old.at(-1));
+  });
+
+  it('groupVisibleCols: cột đủ rộng → mỗi nhóm một cột; cột sub-pixel → gộp nhóm ≥ minPx; phủ kín không sót', () => {
+    const wide = Array.from({ length: 10 }, (_, i) => [i * 4, i * 4 + 4] as const);
+    const visW = wide.map((_, i) => i);
+    expect(groupVisibleCols(wide, visW, 1.5)).toEqual([...visW, 10]);
+
+    const narrow = Array.from({ length: 100 }, (_, i) => [i * 0.5, i * 0.5 + 0.5] as const);
+    const visN = narrow.map((_, i) => i);
+    const b = groupVisibleCols(narrow, visN, 1.5);
+    expect(b[0]).toBe(0);
+    expect(b.at(-1)).toBe(100);
+    for (let j = 0; j + 2 < b.length; j++) expect(narrow[b[j + 1]!]![0] - narrow[b[j]!]![0]).toBeGreaterThanOrEqual(1.5);
+    expect(b.length - 1).toBeLessThanOrEqual(Math.ceil(50 / 1.5) + 1);
+    expect(groupVisibleCols(narrow, [], 1.5)).toEqual([0]);
+  });
+
+  it('mergeColsMax: mỗi bucket lấy khối lượng lớn nhất + đếm số cột có mặt, trả đệm về 0', () => {
+    const h = H([60, 120, 180], { data: [[10, 5, 11, 1], [10, 9, 12, 2], [11, 3, 10, 4]] });
+    const { min, max } = heatIxRange(h);
+    expect([min, max]).toEqual([10, 12]);
+    const acc = new Float64Array(max - min + 1);
+    const cnt = new Uint16Array(max - min + 1);
+    const out = mergeColsMax(h, 0, 2, min, acc, cnt, [], []);
+    const counts: number[] = [];
+    mergeColsMax(h, 0, 2, min, acc, cnt, [], counts);
+    const m = new Map<number, number>();
+    const c = new Map<number, number>();
+    for (let i = 0; i < out.length; i += 2) {
+      m.set(out[i]!, out[i + 1]!);
+      c.set(out[i]!, counts[i / 2]!);
+    }
+    expect(Object.fromEntries(m)).toEqual({ 10: 9, 11: 3, 12: 2 });
+    expect(Object.fromEntries(c)).toEqual({ 10: 3, 11: 2, 12: 1 });
+    expect(Array.from(acc).every(v => v === 0)).toBe(true);
+    expect(Array.from(cnt).every(v => v === 0)).toBe(true);
+    // Gọi lại cho cùng kết quả (đệm sạch).
+    const again: number[] = [];
+    expect(mergeColsMax(h, 0, 0, min, acc, cnt, [], again)).toEqual([10, 5, 11, 1]);
+    expect(again).toEqual([1, 1]);
+  });
+
+  it('heatLayers + bookHeatColor(layers): ô có mặt ở mọi cột nhóm đậm như các lớp chồng; ô thoáng qua giữ 1 lớp', () => {
+    expect(heatLayers(3, 1.6)).toBe(2); // 3 cột / 1,6px ≈ 1,9 lớp
+    expect(heatLayers(1, 1.6)).toBe(1);
+    expect(heatLayers(1000, 1.5)).toBe(4); // kẹp
+    expect(heatLayers(0, 5)).toBe(1);
+    const alpha = (c: string) => Number(c.split(',')[3]!.replace(')', ''));
+    const a1 = alpha(bookHeatColor(200, 1));
+    expect(alpha(bookHeatColor(200, 1, 1))).toBe(a1);
+    expect(alpha(bookHeatColor(200, 1, 2))).toBeCloseTo(1 - (1 - a1) ** 2, 3);
+    expect(alpha(bookHeatColor(200, 1, 4))).toBeGreaterThan(alpha(bookHeatColor(200, 1, 2)));
+    expect(alpha(bookHeatColor(255, 5, 4))).toBeLessThanOrEqual(1);
+  });
+
+  it('makeYMap: thang tuyến tính → nội suy (chỉ gọi hàm chính xác 3 lần); thang log → giữ hàm chính xác', () => {
+    let calls = 0;
+    const linear = (p: number) => (calls++, 800 - (p - 100) * 2);
+    const y = makeYMap(500, 100, 0, 800, linear);
+    const before = calls;
+    expect(y(300)).toBeCloseTo(linear(300), 6);
+    expect(y(100)).toBeCloseTo(800, 6);
+    expect(calls - before).toBe(1); // chỉ lần so sánh ở dòng trên; y() không gọi hàm chính xác
+    const logish = (p: number) => 800 - (Math.log(p / 100) / Math.log(5)) * 800;
+    expect(makeYMap(500, 100, 0, 800, logish)).toBe(logish);
+    expect(makeYMap(100, 100, 0, 800, linear)).toBe(linear); // vùng giá suy biến
+    expect(makeYMap(500, 100, 0, 800, () => null)).not.toBeNull();
+  });
+});

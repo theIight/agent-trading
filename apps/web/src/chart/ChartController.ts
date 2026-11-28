@@ -25,6 +25,7 @@ import { CountdownPrimitive } from './CountdownPrimitive.ts';
 import { SpikeLabelPrimitive } from './SpikeLabelPrimitive.ts';
 import { ChartAlertsPrimitive } from './ChartAlertsPrimitive.ts';
 import { buildVolumeView } from './volumeView.ts';
+import { clampY, hitAlert, roundAlertPrice } from './alertInteraction.ts';
 import { formatPriceForCopy, pricePrecision } from './copyPrice.ts';
 import type { TickerUpdate } from './tabTitle.ts';
 import { display } from './displaySettings.ts';
@@ -92,6 +93,10 @@ export class ChartController {
   private readonly spotVolumeSeries: ISeriesApi<'Histogram'>;
   private readonly spikeLabels = new SpikeLabelPrimitive();
   private readonly chartAlertLines = new Map<string, IPriceLine>();
+  private chartAlerts: ChartAlert[] = [];
+  /** Alert đang kéo: giá xem trước (chưa lưu). */
+  private alertPreview: { id: string; price: number } | null = null;
+  private hoveredAlertId: string | null = null;
   private readonly chartAlertsPrimitive = new ChartAlertsPrimitive();
   private volAgg: Map<number, VolumeAggBar> | null = null;
   private volSource: VolumeSource = 'futures';
@@ -314,6 +319,9 @@ export class ChartController {
       }
     }
     this.chartAlertLines.clear();
+    this.chartAlerts = [];
+    this.alertPreview = null;
+    this.hoveredAlertId = null;
     this.chart.remove();
   }
 
@@ -333,26 +341,76 @@ export class ChartController {
       }
     }
 
-    // Tạo mới các đường chưa có (chỉ hiển thị vạch nét đứt, không có label text trên chart)
-    for (const alert of alerts) {
-      if (this.chartAlertLines.has(alert.id)) continue;
+    this.chartAlerts = alerts;
+    this.renderChartAlerts();
+  }
 
-      const rgba = hexToRgba(alert.color, alert.opacity);
-
-      const line = this.candleSeries.createPriceLine({
+  /** Vạch nét đứt, không label text trên chart; trỏ chuột → đậm hơn; đang kéo → hiện giá trên trục. */
+  private renderChartAlerts(): void {
+    const shown = this.chartAlerts.map(a => (a.id === this.alertPreview?.id ? { ...a, price: this.alertPreview.price } : a));
+    for (const alert of shown) {
+      const hovered = alert.id === this.hoveredAlertId;
+      const options = {
         price: alert.price,
-        color: rgba,
-        lineWidth: 1,
+        color: hexToRgba(alert.color, hovered ? 1 : alert.opacity),
+        lineWidth: (hovered ? 2 : 1) as 1 | 2,
         lineStyle: LineStyle.Dashed,
-        axisLabelVisible: false,
+        axisLabelVisible: alert.id === this.alertPreview?.id,
+        axisLabelColor: alert.color,
         title: '',
-      });
-
-      this.chartAlertLines.set(alert.id, line);
+      };
+      const line = this.chartAlertLines.get(alert.id);
+      if (line) line.applyOptions(options);
+      else this.chartAlertLines.set(alert.id, this.candleSeries.createPriceLine(options));
     }
-
     // Nhãn '>' ở vạch giá trên trục giá (giống TradingView)
-    this.chartAlertsPrimitive.setAlerts(alerts);
+    this.chartAlertsPrimitive.setAlerts(shown);
+  }
+
+  /** Alert có line ngay dưới con trỏ (px, trong khung giá); không có → null. */
+  alertAt(x: number, y: number): ChartAlert | null {
+    if (!this.candles.length) return null;
+    const pane = this.chart.paneSize(0);
+    if (x < 0 || x > pane.width || y < 0 || y > pane.height) return null;
+    const items = this.chartAlerts.flatMap(alert => {
+      const ly = this.priceToY(alert.price);
+      return ly === null ? [] : [{ alert, y: ly }];
+    });
+    return hitAlert(items, y)?.alert ?? null;
+  }
+
+  priceToY(price: number): number | null {
+    return this.candleSeries.priceToCoordinate(price);
+  }
+
+  /** Giá alert khi line được kéo tới y: kẹp trong khung giá, làm tròn theo số lẻ của mã. */
+  alertPriceAtY(y: number): number | null {
+    return roundAlertPrice(this.candleSeries.coordinateToPrice(clampY(y, this.chart.paneSize(0).height)), this.precision);
+  }
+
+  /** Giá xem trước khi đang kéo; null = bỏ xem trước (về giá trong danh sách). */
+  previewAlertPrice(id: string, price: number | null): void {
+    // Nhãn giá crosshair nằm đè lên nhãn giá alert trên trục → ẩn trong lúc kéo.
+    if ((price === null) !== (this.alertPreview === null)) {
+      this.chart.applyOptions({ crosshair: { horzLine: { labelVisible: price === null } } });
+    }
+    this.alertPreview = price === null ? null : { id, price };
+    this.renderChartAlerts();
+  }
+
+  setHoveredAlert(id: string | null): void {
+    if (id === this.hoveredAlertId) return;
+    this.hoveredAlertId = id;
+    this.renderChartAlerts();
+  }
+
+  /** Giá mới nhất trên chart. */
+  lastPrice(): number | null {
+    return this.candles.at(-1)?.close ?? null;
+  }
+
+  getPrecision(): number {
+    return this.precision;
   }
 
   /** Cuộn chart tới một thời điểm (giây), giữ nguyên độ zoom. */

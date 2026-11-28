@@ -1,4 +1,5 @@
 import { isTimeframe, roleOf, sortTopDown, type AnalysisRecord, type AnalysisResult, type TradeSetup } from '@wca/shared';
+import { describeTrigger } from '../autoscan/context.ts';
 
 // Nội dung tin nhắn Telegram (HTML parse mode) cho kết quả phân tích. Pure, không gọi mạng.
 
@@ -76,6 +77,20 @@ export interface FormatOptions {
   timeZone?: string;
 }
 
+/** Dòng auto scan: lane + chế độ; htf-scan thêm watchPlan rút gọn. */
+export function autoLines(rec: AnalysisRecord): string[] {
+  if (!rec.auto) return [];
+  const kind = rec.mode === 'htf-scan' ? 'quét khung lớn' : rec.mode === 'ltf-followup' ? `khung nhỏ${rec.auto.triggerId ? ` (trigger #${rec.auto.triggerId})` : ' (ANALYZE_NOW)'}` : 'auto';
+  const lines = [`🤖 auto · ${escapeHtml(rec.auto.laneId)} · ${kind}`];
+  const wp = rec.result?.watchPlan;
+  if (rec.mode === 'htf-scan' && wp) {
+    lines.push(`🗓 Kế hoạch: <b>${wp.decision}</b>`);
+    for (const t of wp.triggers.slice(0, 4)) lines.push(`• ${escapeHtml(describeTrigger(t))}`);
+    for (const i of wp.invalidations) lines.push(`✖ Huỷ khi nến ${i.closeTf} đóng ${i.kind === 'CLOSE_ABOVE' ? 'trên' : 'dưới'} ${fmtPrice(i.price)}`);
+  }
+  return lines;
+}
+
 /** Caption ảnh đầu album: dòng tiêu đề, bias, kế hoạch luôn giữ; tóm tắt cắt cho vừa `limit`. */
 export function formatCaption(rec: AnalysisRecord, opts: FormatOptions = {}, limit = CAPTION_LIMIT): string {
   const r = rec.result;
@@ -85,7 +100,7 @@ export function formatCaption(rec: AnalysisRecord, opts: FormatOptions = {}, lim
   const ctx = [`${r.bias} ${Math.round(r.confidence * 100)}%`];
   if (r.currentPhase) ctx.push(`Pha ${r.currentPhase}`);
   if (SCHEMATICS[r.schematic]) ctx.push(SCHEMATICS[r.schematic]!);
-  head.push(ctx.join(' · '), ...planLines(r));
+  head.push(ctx.join(' · '), ...autoLines(rec), ...planLines(r));
   const foot = [r.model, fmtTime(rec.finishedAt ?? r.createdAt, opts.timeZone)].filter(Boolean).map(s => escapeHtml(String(s))).join(' · ');
   let fixed = [...head, '', foot].join('\n');
   // Phần cố định quá dài (hiếm) → bỏ dần dòng cuối (không cắt giữa thẻ HTML).

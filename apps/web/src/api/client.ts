@@ -178,6 +178,15 @@ export async function createChartAlert(data: {
   return res.alert;
 }
 
+export async function updateChartAlertPrice(id: string, price: number): Promise<ChartAlert> {
+  const res = await request<{ alert: ChartAlert }>(`/api/chart-alerts/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ price }),
+  });
+  return res.alert;
+}
+
 export async function deleteChartAlert(id: string): Promise<void> {
   await request<{ ok: boolean }>(`/api/chart-alerts/${encodeURIComponent(id)}`, {
     method: 'DELETE',

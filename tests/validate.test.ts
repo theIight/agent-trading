@@ -40,6 +40,30 @@ function ok(raw: unknown) {
 }
 
 describe('validateSubmission', () => {
+  it('refPrice / refTime: xét setup theo giá hiện tại; thiếu → close và giờ đóng nến khung chính', () => {
+    const plan = (validUntil: number) =>
+      base({
+        tradePlan: {
+          decision: 'ENTER',
+          reason: 'Spring đã test với volume thấp, vào lệnh',
+          setups: [{ name: 'Long', direction: 'LONG', entryType: 'MARKET', tf: '4h', trigger: 'SPRING', entryLow: 100, entryHigh: 100, stopLoss: 90, takeProfits: [130], validUntil }],
+        },
+      });
+    const primary = c4h.at(-1)!;
+    const closeTime = primary.time + H4;
+    const run = (extra: Partial<ValidationContext>, validUntil: number) => {
+      const r = validateSubmission(plan(validUntil), { ...ctx, ...extra });
+      if (!r.ok) throw new Error(r.errors.join());
+      return r.value.tradePlan;
+    };
+    const far = run({ refPrice: 120, refTime: closeTime + 1800 }, closeTime + 900);
+    expect(far).toMatchObject({ decision: 'WAIT_FOR_SETUP', setups: [{ entryType: 'LIMIT' }] });
+    expect(far.setups[0]!.validUntil).toBeUndefined();
+    expect(run({ refPrice: 89 }, closeTime + 900).setups).toHaveLength(0);
+    expect(run({}, closeTime + 900).setups[0]!.validUntil).toBe(closeTime + 900);
+    expect(run({}, closeTime).setups[0]!.validUntil).toBeUndefined();
+  });
+
   it('lỗi schema trả về đường dẫn trường để agent sửa', () => {
     const r = validateSubmission({ ...base(), confidence: 2, events: [{ type: 'XYZ' }] }, ctx);
     expect(r.ok).toBe(false);

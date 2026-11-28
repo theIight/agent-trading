@@ -72,6 +72,19 @@ Vì điểm nóng chính là một câu SQL, đổi thứ tự bước 1:
 
 - Mục tiêu 3 (p99 < 200ms) **chưa đạt hẳn** (297ms): mỗi lần `/levels` tính vẫn chặn event loop ~0,3–0,5s. Phần còn lại trong profile: GC 1,9s, `calc.ts` 0,66s, ghi mẫu 0,38s.
 
+## Kết quả bước 1c (worker thread, 2026-11-21)
+- Đã cài: `BinanceOrderflow.computeLive()` (đồng bộ, không mạng) chạy trong worker (`liveWorker.ts`, client `liveWorkerClient.ts`, SQLite chỉ đọc, cache mẫu + `WallTracker` trong worker). Tiến trình chính chuẩn bị nến spot + basis, nhận kết quả, gắn ghi chú theo trạng thái socket, quy đổi giá tường. Worker lỗi / quá hạn 30s → tự tính tại chỗ; `ORDERFLOW_WORKER=0` tắt. `SPEC.md` + `.env.example` đã cập nhật.
+- Kiểm chứng: `npm run typecheck`, `npm run lint`, `npm test` (44 file / 432 test) pass; test mới `tests/orderflowWorker.test.ts` (worker thread thật cho kết quả ≡ tính tại chỗ, DB sai → reject không treo, fallback khi runner lỗi).
+- Đo lại trên server thật (restart + gọi health mỗi 200ms trong 120s, `/levels` + `/klines` mỗi ~11s):
+
+| | Trước | Sau 1a | Sau 1c |
+|---|---|---|---|
+| `/api/health` p99 / max | ~2,5–5s max | 297ms / 482ms | **22ms / 130ms** |
+| `/api/klines` p50 / max | 11,8s (cold) | 116 / 355ms | 113 / 546ms |
+| `/levels` p50 / max | 4,0–5,9s | 496 / 828ms | 663 / 1475ms (chạy ngoài luồng chính) |
+
+- Mục tiêu 3 (p99 < 200ms) **đạt**. `/levels` hơi chậm hơn về độ trễ của chính nó (thêm bước truyền dữ liệu qua worker, lần đầu sau restart ~6,5s do worker parse 24h mẫu) nhưng không còn chặn API khác.
+
 ## Approval Status
 - **Đã duyệt (2026-11-21, "vậy chuyển sang worker"):** bước 0 (đã xong) + hướng A (worker thread). Không viết lại server bằng Rust.
-- **Đã duyệt (2026-11-21, "ok"):** bước 1a + 1b trước worker; 1a và 1b đã xong (xem trên). Bước 1c (worker) chỉ làm nếu người dùng muốn tiếp tục để đạt p99 < 200ms.
+- **Đã duyệt (2026-11-21, "ok"):** 1a + 1b, rồi 1c (worker). Cả ba đã xong và đạt mục tiêu. Bước 2 (Rust) **không cần** — vẫn chỉ xét nếu sau này đo lại thấy worker quá nặng, và phải xin duyệt riêng.

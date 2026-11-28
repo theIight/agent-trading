@@ -139,6 +139,67 @@ const MIGRATIONS: string[] = [
    );`,
   `CREATE INDEX IF NOT EXISTS idx_setup_history_symbol ON setup_history(symbol, status);`,
   `CREATE INDEX IF NOT EXISTS idx_setup_history_alert ON setup_history(alert_id);`,
+  // Auto scan: kế hoạch theo dõi mỗi lane mỗi ngày (từ phân tích htf-scan) + trigger / điều kiện huỷ. Thời gian: unix giây.
+  `CREATE TABLE IF NOT EXISTS auto_plans (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     lane_id TEXT NOT NULL,
+     symbol TEXT NOT NULL,
+     scan_date TEXT NOT NULL,
+     htf_analysis_id TEXT NOT NULL,
+     decision TEXT,
+     reason TEXT,
+     status TEXT NOT NULL,
+     status_at INTEGER NOT NULL,
+     created_at INTEGER NOT NULL,
+     active_at INTEGER,
+     ltf_runs INTEGER NOT NULL DEFAULT 0,
+     htf_reruns INTEGER NOT NULL DEFAULT 0,
+     last_ltf_at INTEGER,
+     note TEXT
+   );`,
+  `CREATE INDEX IF NOT EXISTS idx_auto_plans_lane ON auto_plans(lane_id, symbol, scan_date);`,
+  `CREATE INDEX IF NOT EXISTS idx_auto_plans_htf ON auto_plans(htf_analysis_id);`,
+  `CREATE TABLE IF NOT EXISTS auto_triggers (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     plan_id INTEGER NOT NULL,
+     role TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     low REAL NOT NULL,
+     high REAL NOT NULL,
+     close_tf TEXT,
+     side TEXT,
+     note TEXT,
+     status TEXT NOT NULL,
+     status_at INTEGER NOT NULL,
+     checked_until INTEGER,
+     fired_price REAL,
+     ltf_analysis_id TEXT,
+     skip_reason TEXT
+   );`,
+  `CREATE INDEX IF NOT EXISTS idx_auto_triggers_plan ON auto_triggers(plan_id, status);`,
+  // Lane tạm dừng do hết hạn mức (unix giây) + việc hoãn tới khi hết dừng (HTF / LTF).
+  `CREATE TABLE IF NOT EXISTS auto_lane_pauses (
+     lane_id TEXT PRIMARY KEY,
+     until INTEGER NOT NULL,
+     reason TEXT,
+     created_at INTEGER NOT NULL
+   );`,
+  `CREATE TABLE IF NOT EXISTS auto_deferred (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     lane_id TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     symbol TEXT NOT NULL,
+     scan_date TEXT NOT NULL,
+     plan_id INTEGER,
+     trigger_id INTEGER,
+     rerun INTEGER NOT NULL DEFAULT 0,
+     retry INTEGER NOT NULL DEFAULT 0,
+     not_before INTEGER NOT NULL,
+     status TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     note TEXT
+   );`,
+  `CREATE INDEX IF NOT EXISTS idx_auto_deferred_status ON auto_deferred(status, not_before);`,
 ];
 
 export function openDb(dbPath: string): Db {
@@ -155,6 +216,17 @@ export function openDb(dbPath: string): Db {
   addColumnIfMissing(db, 'price_alerts', 'entry_at', 'INTEGER');
   addColumnIfMissing(db, 'price_alerts', 'hit_tps', 'TEXT');
   addColumnIfMissing(db, 'price_alerts', 'realized_rr', 'REAL');
+  // Alert theo nguồn: 'manual' (phân tích tay) | 'auto:<laneId>' — chỉ thay alert cùng scope.
+  addColumnIfMissing(db, 'price_alerts', 'scope', "TEXT NOT NULL DEFAULT 'manual'");
+  addColumnIfMissing(db, 'analyses', 'mode', 'TEXT');
+  addColumnIfMissing(db, 'analyses', 'auto_json', 'TEXT');
+  addColumnIfMissing(db, 'analyses', 'context', 'TEXT');
+  addColumnIfMissing(db, 'analyses', 'cost_usd', 'REAL');
+  addColumnIfMissing(db, 'analyses', 'error_kind', 'TEXT');
+  addColumnIfMissing(db, 'analyses', 'retry_at', 'INTEGER');
+  // Alert giá thủ công: lúc đặt / dời mức + nến 1m cuối đã kiểm (canh theo nến).
+  addColumnIfMissing(db, 'chart_alerts', 'armed_at', 'INTEGER');
+  addColumnIfMissing(db, 'chart_alerts', 'checked_until', 'INTEGER');
   return db;
 }
 
