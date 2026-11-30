@@ -4,6 +4,10 @@
 export const BOOK_HEATMAP_HOURS = 24;
 /** Số cột tối đa một heatmap. */
 export const BOOK_HEATMAP_MAX_COLS = 720;
+/** Mức giá vắng khỏi sổ lệnh quá bấy nhiêu giây thì thôi kéo dài sang phải. */
+export const BOOK_HEAT_LIVE_GRACE_SEC = 30;
+/** Mẫu sổ lệnh mới nhất cũ hơn bấy nhiêu giây (collector mất dữ liệu) → bỏ hẳn phần kéo dài. */
+export const BOOK_HEAT_LIVE_MAX_AGE_SEC = 60;
 
 export interface BookHeatmap {
   symbol: string;
@@ -22,6 +26,20 @@ export interface BookHeatmap {
   /** Cột cuối là cột đang chạy (chưa đóng). */
   partialLast: boolean;
   asOf: number;
+  /** Sổ lệnh còn hiện hữu, vẽ kéo dài sang phải cột cuối. Thiếu = không kéo dài. */
+  live?: BookHeatLive;
+}
+
+/**
+ * Mức giá còn lệnh trong `graceSec` giây gần nhất (tính tới mẫu sổ lệnh mới nhất `t`).
+ * `data` phẳng [ix, qty, lastSeen, ...]: qty = khối lượng ở mẫu gần nhất có mặt, lastSeen = Unix giây mẫu đó.
+ * Giá chart = ix × bucket − shift (basis hiện tại).
+ */
+export interface BookHeatLive {
+  t: number;
+  shift: number;
+  graceSec: number;
+  data: number[];
 }
 
 /**

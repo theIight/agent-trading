@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AnalysisResult, Candle, TradeSetup } from '@wca/shared';
-import { buildOverlayModel, makeTimeMapper, overlayPriceRange, webRightOffset, BASE_RIGHT_OFFSET, type OverlayModel } from '../apps/web/src/overlays/model.ts';
+import { buildOverlayModel, makeTimeMapper, overlayPriceRange, shouldApplyRightOffset, webRightOffset, BASE_RIGHT_OFFSET, type OverlayModel } from '../apps/web/src/overlays/model.ts';
 import { snapshotRange, toolStartIndex, SNAPSHOT_BARS } from '../apps/web/src/snapshotMode.ts';
 
 const M1 = 60;
@@ -90,6 +90,19 @@ describe('webRightOffset', () => {
   });
   it('validUntil xa: ≤ 40% số nến đang nhìn', () => {
     expect(webRightOffset(360, 200)).toBe(80);
+  });
+});
+
+describe('shouldApplyRightOffset', () => {
+  it('lần đầu luôn áp; không đổi → không áp (đặt rightOffset = cuộn chart, đổi cài đặt / nến mới không được nhảy về cuối)', () => {
+    expect(shouldApplyRightOffset(12, null, -300)).toBe(true);
+    expect(shouldApplyRightOffset(12, 12, -300)).toBe(false);
+    expect(shouldApplyRightOffset(12, 12, 12)).toBe(false);
+  });
+  it('đổi giá trị: chỉ áp khi người dùng còn đứng ở vị trí đã áp', () => {
+    expect(shouldApplyRightOffset(36, 12, 12.4)).toBe(true);
+    expect(shouldApplyRightOffset(36, 12, -250)).toBe(false); // đang xem lịch sử
+    expect(shouldApplyRightOffset(36, 12, 40)).toBe(false); // đã kéo sang vùng tương lai
   });
 });
 

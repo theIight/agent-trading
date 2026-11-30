@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BookHeatmap } from '@wca/shared';
 import { DEFAULT_DISPLAY, DISPLAY_RANGES, bookHeatMinQtyOf, sanitizeDisplay, withBookHeatMinQty } from '../apps/web/src/chart/displaySettings.ts';
-import { bookHeatColor, heatBands, heatScale, heatStats, intensityOf, lastClosedCol, mergeHeatmap, pickHeatLabels } from '../apps/web/src/overlays/bookHeatmapModel.ts';
+import { bookHeatColor, heatBands, heatScale, heatStats, intensityOf, lastClosedCol, liveAlpha, liveUsable, mergeHeatmap, pickHeatLabels, rebaseLive } from '../apps/web/src/overlays/bookHeatmapModel.ts';
 
 const H = (cols: number[], over: Partial<BookHeatmap> = {}): BookHeatmap => ({
   symbol: 'BTCUSDT',
@@ -30,6 +30,26 @@ describe('heatmap sổ lệnh (web)', () => {
     expect(m.cols).toEqual([60, 120, 180, 240]);
     expect(m.data[2]).toEqual([1, 999]);
     expect(m.partialLast).toBe(true);
+  });
+
+  it('ghép: live luôn theo bản mới, bản mới không có live → không kéo dài', () => {
+    const live = { t: 170, shift: 0, graceSec: 30, data: [1, 5, 170] };
+    expect(mergeHeatmap(H([60]), H([60], { live })).live).toEqual(live);
+    expect(mergeHeatmap(H([60], { live }), H([60])).live).toBeUndefined();
+  });
+
+  it('live: độ đậm theo tuổi, đổi mốc sang giờ client, snapshot quá 60 giây bị bỏ', () => {
+    expect(liveAlpha(0, 30)).toBe(1);
+    expect(liveAlpha(10, 30)).toBe(1);
+    expect(liveAlpha(20, 30)).toBeCloseTo(0.675);
+    expect(liveAlpha(30, 30)).toBeCloseTo(0.35);
+    expect(liveAlpha(31, 30)).toBe(0);
+    const live = { t: 200, shift: 1, graceSec: 30, data: [1, 5, 190, 2, 3, 200] };
+    expect(rebaseLive(live, 5)).toEqual({ t: 205, shift: 1, graceSec: 30, data: [1, 5, 195, 2, 3, 205] });
+    expect(live.data[2]).toBe(190); // không sửa bản gốc
+    expect(liveUsable(live, 260)).toBe(true);
+    expect(liveUsable(live, 261)).toBe(false);
+    expect(liveUsable(undefined, 0)).toBe(false);
   });
 
   it('ghép: poll không có cột mới → giữ nguyên', () => {

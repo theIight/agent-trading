@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildHeatColumns } from '../apps/server/src/orderflow/bookHeatmap.ts';
+import { buildHeatColumns, buildLiveCells } from '../apps/server/src/orderflow/bookHeatmap.ts';
 import { BinanceOrderflow } from '../apps/server/src/orderflow/binanceOrderflow.ts';
 import type { BookSample } from '../apps/server/src/orderflow/localBook.ts';
 
@@ -36,6 +36,28 @@ describe('buildHeatColumns', () => {
   it('dữ liệu rỗng / tham số sai → rỗng', () => {
     expect(buildHeatColumns([], { colSec: 60, bucket: 10, basisAt: () => 0 })).toEqual([]);
     expect(buildHeatColumns([sample(0, [[1, 1]])], { colSec: 0, bucket: 10, basisAt: () => 0 })).toEqual([]);
+  });
+});
+
+describe('buildLiveCells', () => {
+  it('mỗi bucket lấy mẫu gần nhất có mặt; vắng ở mẫu cuối nhưng còn trong grace vẫn giữ lastSeen cũ; quá grace bị bỏ', () => {
+    const live = buildLiveCells(
+      [
+        sample(100, [[50, 9]]), // ngoài grace (190 − 30 = 160)
+        sample(170, [[90, 4], [80, 3]], [[110, 2]]),
+        sample(180, [[90, 5]], [[90, 1]]), // bid + ask cùng bucket → cộng
+        sample(190, [[100, 6]]),
+        sample(200, [[70, 1]]), // sau now → bỏ
+      ],
+      { bucket: 10, now: 195, graceSec: 30 },
+    );
+    expect(live).toEqual({ t: 190, data: [8, 3, 170, 9, 6, 180, 10, 6, 190, 11, 2, 170] });
+  });
+
+  it('bỏ ô quá nhỏ so với ô lớn nhất của mẫu; không có mẫu → null', () => {
+    expect(buildLiveCells([sample(10, [[90, 1000], [80, 0.5]])], { bucket: 10, now: 10, graceSec: 30 })!.data).toEqual([9, 1000, 10]);
+    expect(buildLiveCells([], { bucket: 10, now: 10, graceSec: 30 })).toBeNull();
+    expect(buildLiveCells([sample(20, [[90, 1]])], { bucket: 10, now: 10, graceSec: 30 })).toBeNull();
   });
 });
 
@@ -79,6 +101,14 @@ describe('BinanceOrderflow.bookHeatmap', () => {
 
     const inc = await of.bookHeatmap('BTCUSDT', 900, NOW - 1800);
     expect(inc.cols).toEqual([NOW - 900]);
+    // Sổ lệnh còn hiện hữu: gửi cả khi có `after`, basis hiện tại.
+    expect(inc.live).toEqual({ t: NOW - 30, shift: 30, graceSec: 30, data: [100, 2, NOW - 30, 110, 1, NOW - 30] });
+  });
+
+  it('mẫu mới nhất cũ hơn 60 giây → không có live', async () => {
+    const now = { v: NOW + 120 };
+    const { of } = make(now);
+    expect((await of.bookHeatmap('BTCUSDT', 60)).live).toBeUndefined();
   });
 
   it('khung < 1 phút bị nâng lên 60s; giới hạn số cột', async () => {

@@ -1,4 +1,4 @@
-import { BOOK_HEATMAP_HOURS, type BookHeatmap } from '@wca/shared';
+import { BOOK_HEATMAP_HOURS, BOOK_HEAT_LIVE_MAX_AGE_SEC, type BookHeatLive, type BookHeatmap } from '@wca/shared';
 
 // Logic thuần cho heatmap sổ lệnh: ghép dữ liệu tăng dần, thang màu theo phân vị, bảng màu kiểu Bookmap.
 
@@ -32,6 +32,30 @@ export function mergeHeatmap(prev: BookHeatmap | null, next: BookHeatmap): BookH
     data: [...keep.map(i => p!.data[i]!), ...nextKeep.map(i => next.data[i]!)],
     partialLast: next.cols.length ? next.partialLast : Boolean(p?.partialLast),
   };
+}
+
+/** Tuổi (giây) mà phần kéo dài vẫn sáng đủ; sau đó mờ dần tới LIVE_MIN_ALPHA ở hết hạn. */
+export const LIVE_FRESH_SEC = 10;
+export const LIVE_MIN_ALPHA = 0.35;
+
+/** Độ đậm phần kéo dài theo tuổi mức giá: 1 khi ≤ LIVE_FRESH_SEC, tuyến tính tới LIVE_MIN_ALPHA ở `graceSec`, quá hạn → 0. */
+export function liveAlpha(age: number, graceSec: number): number {
+  if (!(age <= graceSec)) return 0;
+  if (age <= LIVE_FRESH_SEC || graceSec <= LIVE_FRESH_SEC) return 1;
+  return 1 - ((1 - LIVE_MIN_ALPHA) * (age - LIVE_FRESH_SEC)) / (graceSec - LIVE_FRESH_SEC);
+}
+
+/** Đổi mốc thời gian của `live` sang đồng hồ client (`skew` = giờ client − giờ server lúc nhận) để tự tính tuổi khi vẽ. */
+export function rebaseLive(live: BookHeatLive, skew: number): BookHeatLive {
+  if (!skew) return live;
+  const data = live.data.slice();
+  for (let i = 2; i < data.length; i += 3) data[i]! += skew;
+  return { ...live, t: live.t + skew, data };
+}
+
+/** Phần kéo dài còn dùng được lúc `now` (giờ client): snapshot quá BOOK_HEAT_LIVE_MAX_AGE_SEC → bỏ. */
+export function liveUsable(live: BookHeatLive | undefined, now: number): live is BookHeatLive {
+  return Boolean(live && live.data.length && now - live.t <= BOOK_HEAT_LIVE_MAX_AGE_SEC);
 }
 
 function quantile(sorted: ArrayLike<number>, q: number): number {

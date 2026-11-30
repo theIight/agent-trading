@@ -1,5 +1,11 @@
-import { BOOK_HEATMAP_HOURS, BOOK_HEATMAP_MAX_COLS, roundPrice, type BookHeatmap, type WallSegment } from '@wca/shared';
-import { buildHeatColumns, colStart, type HeatColumn } from './bookHeatmap.ts';
+import {
+  BOOK_HEAT_LIVE_GRACE_SEC,
+  BOOK_HEAT_LIVE_MAX_AGE_SEC,
+  BOOK_HEATMAP_HOURS,
+  BOOK_HEATMAP_MAX_COLS,
+  cleanPrice,
+  roundPrice, type BookHeatmap, type WallSegment } from '@wca/shared';
+import { buildHeatColumns, buildLiveCells, colStart, type HeatColumn } from './bookHeatmap.ts';
 import { basisByMinute, buildSnapshot, medianBasis, WallTracker, type BinanceOrderflowSnapshot, type SpotCandle } from './calc.ts';
 import type { BookSample } from './localBook.ts';
 import type { BookMarket } from './localBook.ts';
@@ -263,7 +269,8 @@ export class BinanceOrderflow {
     const key = `${symbol}:${colSec}`;
     const cached = (this.heatCache.get(key) ?? []).filter(c => c.t >= from);
     const freshFrom = cached.length ? cached.at(-1)!.t + colSec : from;
-    const samples = this.historySamples(symbol, now, BOOK_HEATMAP_HOURS).filter(s => s.t >= freshFrom && s.t <= now);
+    const history = this.historySamples(symbol, now, BOOK_HEATMAP_HOURS);
+    const samples = history.filter(s => s.t >= freshFrom && s.t <= now);
     const fresh = buildHeatColumns(samples, { colSec, bucket, basisAt: t => basis.at(t) });
     const stable = (c: HeatColumn) => c.t + colSec + 60 <= now;
     const closedFresh = fresh.filter(stable);
@@ -272,6 +279,13 @@ export class BinanceOrderflow {
     const all = [...cols, ...fresh.filter(c => !stable(c))];
     const out = after !== undefined && Number.isFinite(after) ? all.filter(c => c.t > after) : all;
     const last = out.at(-1);
+    // Sổ lệnh còn hiện hữu (kéo dài sang phải): chỉ khi mẫu mới nhất còn tươi.
+    const tail = history.filter(s => s.t >= now - BOOK_HEAT_LIVE_MAX_AGE_SEC - BOOK_HEAT_LIVE_GRACE_SEC);
+    const cells = buildLiveCells(tail, { bucket, now, graceSec: BOOK_HEAT_LIVE_GRACE_SEC });
+    const live =
+      cells && now - cells.t <= BOOK_HEAT_LIVE_MAX_AGE_SEC
+        ? { t: cells.t, shift: cleanPrice(basis.current), graceSec: BOOK_HEAT_LIVE_GRACE_SEC, data: cells.data }
+        : undefined;
     return {
       symbol,
       colSec,
@@ -282,6 +296,7 @@ export class BinanceOrderflow {
       unit: sizeUnit(this.source(symbol).symbol),
       partialLast: Boolean(last && last.t + colSec > now),
       asOf: now,
+      ...(live ? { live } : {}),
     };
   }
 
