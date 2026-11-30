@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { BookHeatmap, Timeframe } from '@wca/shared';
 import { fetchBookHeatmap } from '../api/client.ts';
-import { lastClosedCol, mergeHeatmap, type HeatStats } from '../overlays/bookHeatmapModel.ts';
+import { lastClosedCol, mergeHeatmap, rebaseLive, type HeatStats } from '../overlays/bookHeatmapModel.ts';
 import { useLiquidationStore } from './useLiquidationStore.ts';
 
 // Heatmap sổ lệnh của symbol/khung đang xem. Chỉ poll khi lớp đang bật; mỗi lần chỉ tải cột mới (`after`).
@@ -52,7 +52,10 @@ function restart(get: () => BookHeatmapState, set: (p: Partial<BookHeatmapState>
     fetchBookHeatmap(symbol, tf, lastClosedCol(get().data)).then(
       next => {
         if (get().key !== key) return;
-        set({ data: mergeHeatmap(get().data, next), error: null });
+        const merged = mergeHeatmap(get().data, next);
+        // Mốc `live` theo đồng hồ client: renderer tự tính tuổi mỗi lần vẽ (kể cả khi poll sau lỗi / treo).
+        if (merged.live) merged.live = rebaseLive(merged.live, Date.now() / 1000 - next.asOf);
+        set({ data: merged, error: null });
       },
       // Lỗi tạm thời: giữ dữ liệu cũ, chỉ báo lỗi.
       (e: Error) => get().key === key && set({ error: e.message }),

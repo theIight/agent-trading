@@ -3,7 +3,7 @@ import { tfSeconds, type AnalysisResult, type BookHeatmap, type LiveLiquidations
 import type { ChartController } from '../chart/ChartController.ts';
 import { THEMES, type ThemeName } from '../chart/theme.ts';
 import { shouldCompactLevels } from '../chart/displaySettings.ts';
-import { ALL_LAYERS_ON, buildOverlayModel, makeTimeMapper, webRightOffset, type LayerVisibility, type LiveOrderflowView, type OverlayModel } from './model.ts';
+import { ALL_LAYERS_ON, buildOverlayModel, makeTimeMapper, shouldApplyRightOffset, webRightOffset, type LayerVisibility, type LiveOrderflowView, type OverlayModel } from './model.ts';
 import { snapshotRange, toolStartIndex } from '../snapshotMode.ts';
 import { OverlayPrimitive } from './OverlayPrimitive.ts';
 import { LiquidationPrimitive } from './LiquidationPrimitive.ts';
@@ -37,6 +37,8 @@ export class OverlayManager {
   private model: OverlayModel | null = null;
   private setupView: SetupView = { selectedSetup: null, showReferenceSetups: false };
   private liveOrderflow: (LiveOrderflowView & { symbol: string }) | null = null;
+  /** rightOffset đã áp lần gần nhất (chỉ áp lại khi đổi, xem `shouldApplyRightOffset`). */
+  private lastRightOffset: number | null = null;
 
   /** `snapshot`: bố cục cố định cho ảnh chụp (nến 60% trái, position tool 50% phải), không tự tính rightOffset. */
   constructor(
@@ -159,9 +161,15 @@ export class OverlayManager {
     if (snap) {
       this.applySnapshotRange();
     } else {
-      const range = this.ctrl.chart.timeScale().getVisibleLogicalRange();
+      const ts = this.ctrl.chart.timeScale();
+      const range = ts.getVisibleLogicalRange();
       const visibleBars = range ? range.to - range.from : 150;
-      this.ctrl.chart.timeScale().applyOptions({ rightOffset: webRightOffset(model.futureBars, visibleBars) });
+      const want = webRightOffset(model.futureBars, visibleBars);
+      // Đặt rightOffset = cuộn chart; render() chạy cả khi đổi cài đặt / nến mới / poll → chỉ áp khi thật sự cần.
+      if (shouldApplyRightOffset(want, this.lastRightOffset, ts.scrollPosition())) {
+        ts.applyOptions({ rightOffset: want });
+        this.lastRightOffset = want;
+      }
     }
   }
 

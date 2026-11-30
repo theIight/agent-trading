@@ -181,6 +181,17 @@ export function webRightOffset(futureBars: number, visibleBars: number): number 
 }
 
 /**
+ * Có nên áp `rightOffset` mới không. Với lightweight-charts, đặt `rightOffset` là CUỘN tới vị trí đó, nên chỉ áp khi:
+ * chưa áp lần nào, hoặc giá trị cần đặt đổi VÀ người dùng còn đứng ở vị trí đã áp lần trước (`scrollPos` lệch ≤ 1 nến).
+ * Người dùng đã cuộn / kéo đi chỗ khác (xem lịch sử) → giữ nguyên, không kéo về nến cuối.
+ */
+export function shouldApplyRightOffset(want: number, lastApplied: number | null, scrollPos: number): boolean {
+  if (lastApplied === null) return true;
+  if (want === lastApplied) return false;
+  return Math.abs(scrollPos - lastApplied) <= 1;
+}
+
+/**
  * Khoảng giá overlay cần cho thang giá tự co trong khoảng logic [start, end]: hộp (trừ trading range) giao với
  * khung nhìn và điểm đường nằm trong khung — điểm dự đoán xa ngoài khung không kéo giãn thang giá.
  */

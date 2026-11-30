@@ -67,3 +67,51 @@ export function buildHeatColumns(samples: readonly BookSample[], o: BuildHeatmap
   flush();
   return out;
 }
+
+export interface LiveCells {
+  /** Unix giây mẫu mới nhất. */
+  t: number;
+  /** Phẳng [ix, qty, lastSeen, ...], ix tăng dần. */
+  data: number[];
+}
+
+/**
+ * Mức giá còn hiện hữu: duyệt mẫu trong `graceSec` giây tính tới mẫu mới nhất (≤ `now`), từ mới về cũ; mỗi bucket lấy lần
+ * xuất hiện gần nhất (qty của mẫu đó, bid + ask cộng chung, bỏ ô < `minFrac` × ô lớn nhất của mẫu). Không có mẫu → null.
+ */
+export function buildLiveCells(
+  samples: readonly BookSample[],
+  o: { bucket: number; now: number; graceSec: number; minFrac?: number },
+): LiveCells | null {
+  const { bucket, now, graceSec, minFrac = 0.001 } = o;
+  if (!(bucket > 0)) return null;
+  let end = samples.length;
+  while (end > 0 && samples[end - 1]!.t > now) end--;
+  const latest = samples[end - 1];
+  if (!latest) return null;
+  const seen = new Map<number, [number, number]>();
+  for (let i = end - 1; i >= 0 && samples[i]!.t >= latest.t - graceSec; i--) {
+    const s = samples[i]!;
+    const sum = new Map<number, number>();
+    for (const side of [s.bids, s.asks]) {
+      for (const [p, q] of side) {
+        const ix = Math.round(p / bucket);
+        sum.set(ix, (sum.get(ix) ?? 0) + q);
+      }
+    }
+    let max = 0;
+    for (const q of sum.values()) max = Math.max(max, q);
+    const min = max * minFrac;
+    for (const [ix, q] of sum) {
+      if (seen.has(ix) || !(q > 0) || q < min) continue;
+      const r = r3(q);
+      if (r > 0) seen.set(ix, [r, s.t]);
+    }
+  }
+  const data: number[] = [];
+  for (const ix of [...seen.keys()].sort((a, b) => a - b)) {
+    const [q, t] = seen.get(ix)!;
+    data.push(ix, q, t);
+  }
+  return { t: latest.t, data };
+}

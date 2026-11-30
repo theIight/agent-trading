@@ -20,6 +20,8 @@ import {
   heatScale,
   heatStats,
   intensityOf,
+  liveAlpha,
+  liveUsable,
   makeYMap,
   mergeColsMax,
   pickHeatLabels,
@@ -197,6 +199,31 @@ class Renderer implements IPrimitivePaneRenderer {
           for (let j = 0; j < arr.length; j += 4) c.fillRect(arr[j]!, arr[j + 1]!, arr[j + 2]!, arr[j + 3]!);
           arr.length = 0;
         }
+      }
+
+      // Sổ lệnh còn hiện hữu: kéo dài từ mép phải cột cuối tới sát trục giá, mờ dần theo tuổi từng mức giá.
+      const live = h.live;
+      const now = Date.now() / 1000;
+      const lastX = xs.at(-1);
+      const xStart = Math.max(0, lastX?.[1] ?? lastX?.[0] ?? Number.POSITIVE_INFINITY);
+      if (liveUsable(live, now) && xStart < mediaSize.width) {
+        const w = mediaSize.width - xStart;
+        const pal = palettes4[0]!;
+        for (let i = 0; i + 2 < live.data.length; i += 3) {
+          const q = live.data[i + 1]!;
+          if (q < min) continue;
+          const alpha = liveAlpha(now - live.data[i + 2]!, live.graceSec);
+          if (alpha <= 0) continue;
+          const low = live.data[i]! * h.bucket - live.shift;
+          if (low + h.bucket < view.low || low > view.high) continue;
+          const yLow = yOf(low);
+          const yHigh = yOf(low + h.bucket);
+          if (yLow === null || yHigh === null || yLow < 0 || yHigh > mediaSize.height) continue;
+          c.globalAlpha = alpha;
+          c.fillStyle = pal[intensityOf(q, scale)]!;
+          c.fillRect(xStart, yHigh, w, Math.max(1, yLow - yHigh));
+        }
+        c.globalAlpha = 1;
       }
     });
   }
