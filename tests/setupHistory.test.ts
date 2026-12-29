@@ -10,6 +10,7 @@ import {
 import { AlertRepo } from '../apps/server/src/alerts/alertRepo.ts';
 import { AlertWatcher } from '../apps/server/src/alerts/alertWatcher.ts';
 import { SetupHistoryRepo } from '../apps/server/src/alerts/setupHistoryRepo.ts';
+import type { PriceFeed } from '../apps/server/src/alerts/priceFeed.ts';
 
 const T0 = 1700000000;
 
@@ -283,6 +284,82 @@ describe('Setup TP/SL & History Tracking', () => {
 
       const histRec = historyRepo.getByAlertId(armed.id);
       expect(histRec?.status).toBe('TP_PARTIAL'); // had TP1 before SL
+    });
+
+    it('notifies each TP exactly once when many ticks arrive before the queue drains', async () => {
+      db = openDb(':memory:');
+      const alertRepo = new AlertRepo(db);
+      const messages: string[] = [];
+      const subscribers = new Map<string, (price: number, timeMs: number) => void>();
+      const watcher = new AlertWatcher({
+        repo: alertRepo,
+        klines: { getKlines: async () => ({ candles: [] }) },
+        isCrypto: () => true,
+        getRecord: () => null,
+        maxAgeH: 72,
+        sender: { sendMessage: async (_c: string, text: string) => void messages.push(text) },
+        destinationOf: () => ({ chatId: '123' }),
+        priceFeed: {
+          has: () => true,
+          subscribe: (symbol, cb) => {
+            subscribers.set(symbol, cb);
+            return () => subscribers.delete(symbol);
+          },
+        } satisfies PriceFeed,
+        now: () => (T0 + 300) * 1000,
+      });
+
+      alertRepo.replaceAndInsert('BTCUSDT', 'ana-1', [{
+        analysisId: 'ana-1',
+        symbol: 'BTCUSDT',
+        setupIndex: 0,
+        direction: 'SHORT',
+        entryType: 'LIMIT',
+        tf: '15m',
+        entryLow: 54_000,
+        entryHigh: 55_000,
+        stopLoss: 56_500,
+        takeProfits: [53_000, 51_500],
+        riskReward: 2.0,
+        validUntil: T0 + 3600,
+        armedAt: T0,
+      }], T0);
+      const id = alertRepo.armed()[0]!.id;
+      alertRepo.transition(id, 'TRIGGERED', T0 + 60, { price: 54_900 });
+
+      const stop = watcher.start(() => () => {});
+      await watcher.idle();
+      const tick = subscribers.get('BTCUSDT')!;
+      // TP1 rồi TP2: mỗi mức nhiều tick liên tiếp, đồng bộ (job trong hàng đợi chưa kịp chạy).
+      for (let i = 0; i < 5; i++) tick(52_900, (T0 + 400 + i) * 1000);
+      for (let i = 0; i < 10; i++) tick(51_400, (T0 + 500 + i) * 1000);
+      await watcher.idle();
+      // Kiểm nến 1m sau đó cũng không báo lại.
+      await watcher.check();
+      await watcher.idle();
+      stop();
+
+      expect(messages.filter(m => m.includes('<b>TP1</b>'))).toHaveLength(1);
+      expect(messages.filter(m => m.includes('<b>TP2</b>'))).toHaveLength(1);
+      expect(alertRepo.get(id)?.status).toBe('CLOSED');
+    });
+
+    it('repo rejects repeated TP / SL updates', () => {
+      db = openDb(':memory:');
+      const alertRepo = new AlertRepo(db);
+      alertRepo.replaceAndInsert('BTCUSDT', 'ana-1', [{
+        analysisId: 'ana-1', symbol: 'BTCUSDT', setupIndex: 0, direction: 'LONG', entryType: 'LIMIT', tf: '15m',
+        entryLow: 99, entryHigh: 101, stopLoss: 90, takeProfits: [110, 120], riskReward: 2, validUntil: T0 + 3600, armedAt: T0,
+      }], T0);
+      const id = alertRepo.armed()[0]!.id;
+      alertRepo.transition(id, 'TRIGGERED', T0 + 60, { price: 100 });
+      const tp1 = { index: 0, price: 110, time: T0 + 120, riskReward: 1, pnlPct: 10 };
+      expect(alertRepo.updateTpHit(id, tp1)).not.toBeNull();
+      expect(alertRepo.updateTpHit(id, tp1)).toBeNull();
+      const tp2 = { index: 1, price: 120, time: T0 + 180, riskReward: 2, pnlPct: 20 };
+      expect(alertRepo.updateTpHit(id, tp2, true)?.status).toBe('CLOSED');
+      expect(alertRepo.updateTpHit(id, tp2, true)).toBeNull();
+      expect(alertRepo.updateSlHit(id, 90, T0 + 240, -1)).toBeNull();
     });
   });
 });

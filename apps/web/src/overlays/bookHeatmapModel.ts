@@ -376,3 +376,13 @@ export function makeYMap(
   }
   return lin;
 }
+
+/**
+ * Hình chữ nhật dọc của một ô: cao = max(chiều cao bucket (yLow − yHigh, px), `minPx`, 1), căn giữa tâm bucket.
+ * Bucket đã cao hơn `minPx` → giữ nguyên ô (y = yHigh).
+ */
+export function heatRowRect(yLow: number, yHigh: number, minPx: number): { y: number; h: number } {
+  const full = yLow - yHigh;
+  const h = Math.max(1, full, minPx);
+  return { y: yHigh + (full - h) / 2, h };
+}

@@ -12,11 +12,12 @@ import {
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
+  type Logical,
   type MouseEventParams,
   type Time,
   type UTCTimestamp,
 } from 'lightweight-charts';
-import type { Candle, ChartAlert, Timeframe, VolumeAggBar, VolumeSource } from '@wca/shared';
+import { tfSeconds, type Candle, type ChartAlert, type Timeframe, type VolumeAggBar, type VolumeSource } from '@wca/shared';
 import type { InstrumentInfo } from '@wca/shared';
 import { fetchInstrument, fetchKlines } from '../api/client.ts';
 import { subscribeLiveKlines, subscribeServerLive } from './liveFeed.ts';
@@ -31,6 +32,15 @@ import type { TickerUpdate } from './tabTitle.ts';
 import { display } from './displaySettings.ts';
 import { THEMES, type ThemeName } from './theme.ts';
 import { hexToRgba } from './sound.ts';
+import { DrawingsPrimitive, type DrawingsRenderState } from '../drawing/DrawingsPrimitive.ts';
+import { hitBody, hitHandle, logicalToTime, magnetPrice, offsetDrawing, recenterDy, timeToLogical, type Pt } from '../drawing/geometry.ts';
+import { isLocked, type Anchor, type Drawing } from '../drawing/model.ts';
+
+/** Phần hình vẽ dưới con trỏ: chỉ số tay nắm hoặc thân. */
+export interface DrawingHit {
+  drawing: Drawing;
+  part: number | 'body';
+}
 
 const INITIAL_BARS = 800;
 const PAGE_BARS = 800;
@@ -98,6 +108,22 @@ export class ChartController {
   private alertPreview: { id: string; price: number } | null = null;
   private hoveredAlertId: string | null = null;
   private readonly chartAlertsPrimitive = new ChartAlertsPrimitive();
+  /** Hình vẽ tay của symbol đang xem (store) + bản đang kéo / đang vẽ dở. */
+  private drawings: readonly Drawing[] = [];
+  private drawingsVisible = true;
+  private drawingsLockAll = false;
+  private selectedDrawingId: string | null = null;
+  private drawingOverride: Drawing | null = null;
+  private drawingPreview: Drawing | null = null;
+  private readonly drawingsPrimitive = new DrawingsPrimitive({
+    state: () => this.drawingRenderState(),
+    project: a => this.anchorToPoint(a),
+    priceToY: price => this.priceToY(price),
+    formatPrice: price => this.candleSeries.priceFormatter().format(price),
+    background: () => THEMES[this.theme].background,
+  });
+  /** `time` của các nến (cho quy đổi toạ độ hình vẽ). */
+  private times: number[] = [];
   private volAgg: Map<number, VolumeAggBar> | null = null;
   private volSource: VolumeSource = 'futures';
   /** Nến đang chạy chưa có volume của nguồn đã chọn. */
@@ -156,6 +182,7 @@ export class ChartController {
       }),
     );
     this.candleSeries.attachPrimitive(this.chartAlertsPrimitive);
+    this.candleSeries.attachPrimitive(this.drawingsPrimitive);
     this.applyTheme('dark');
 
     this.chart.subscribeCrosshairMove(this.handleCrosshair);
@@ -436,11 +463,200 @@ export class ChartController {
     return ans;
   }
 
+  // ---------- Hình vẽ tay ----------
+
+  setDrawings(drawings: readonly Drawing[], selectedId: string | null, visible: boolean, lockAll = false): void {
+    this.drawings = drawings;
+    this.selectedDrawingId = selectedId;
+    this.drawingsVisible = visible;
+    this.drawingsLockAll = lockAll;
+    this.drawingsPrimitive.update();
+  }
+
+  /** Bản xem trước của hình đang kéo (thay hình cùng id); null = bỏ. */
+  setDrawingOverride(d: Drawing | null): void {
+    this.drawingOverride = d;
+    this.drawingsPrimitive.update();
+  }
+
+  /** Hình đang vẽ dở; null = bỏ. */
+  setDrawingPreview(d: Drawing | null): void {
+    this.drawingPreview = d;
+    this.drawingsPrimitive.update();
+  }
+
+  private drawingRenderState(): DrawingsRenderState {
+    if (!this.drawingsVisible) return { drawings: [], selectedId: null, preview: this.drawingPreview, lockAll: false };
+    const o = this.drawingOverride;
+    return {
+      drawings: o ? this.drawings.map(d => (d.id === o.id ? o : d)) : this.drawings,
+      selectedId: this.selectedDrawingId,
+      preview: this.drawingPreview,
+      lockAll: this.drawingsLockAll,
+    };
+  }
+
+  private get tfSec(): number {
+    return tfSeconds(this.tf);
+  }
+
+  /** x của chỉ số nến phân số (lightweight-charts trả 0 cho logical không nguyên → tự nội suy). */
+  private logicalToX(l: number): number | null {
+    const ts = this.chart.timeScale();
+    const lo = Math.floor(l);
+    const xLo = ts.logicalToCoordinate(lo as Logical);
+    if (xLo === null || l === lo) return xLo;
+    const xHi = ts.logicalToCoordinate((lo + 1) as Logical);
+    return xHi === null ? xLo : xLo + (xHi - xLo) * (l - lo);
+  }
+
+  /** Chỉ số nến phân số tại x. */
+  private xToLogical(x: number): number | null {
+    const ts = this.chart.timeScale();
+    const x0 = ts.logicalToCoordinate(0 as Logical);
+    const x1 = ts.logicalToCoordinate(1 as Logical);
+    if (x0 === null || x1 === null || x1 === x0) return null;
+    return (x - x0) / (x1 - x0);
+  }
+
+  anchorToPoint(a: Anchor): Pt | null {
+    const l = timeToLogical(a.time, this.times, this.tfSec);
+    if (l === null) return null;
+    const x = this.logicalToX(l);
+    const y = this.priceToY(a.price);
+    return x === null || y === null ? null : { x, y };
+  }
+
+  /**
+   * Điểm neo tại con trỏ: thời gian bắt về mốc nến (kể cả nến tương lai; `snap=false` giữ thời gian phân số — brush),
+   * giá kẹp trong khung, làm tròn; nam châm → O/H/L/C.
+   */
+  pointToAnchor(x: number, y: number, magnet = false, snap = true): Anchor | null {
+    const raw = this.xToLogical(x);
+    if (raw === null) return null;
+    const l = snap ? Math.round(raw) : raw;
+    const time = logicalToTime(l, this.times, this.tfSec);
+    if (time === null) return null;
+    const candle = magnet && snap ? this.candles[l] : undefined;
+    const snapped = candle ? magnetPrice(candle, y, p => this.priceToY(p)) : null;
+    const price = snapped ?? this.alertPriceAtY(y);
+    return price === null ? null : { time, price };
+  }
+
+  /** Dời điểm neo `dl` nến (nguyên) và `dy` px. */
+  shiftAnchor(a: Anchor, dl: number, dy: number): Anchor | null {
+    const l = timeToLogical(a.time, this.times, this.tfSec);
+    const y = this.priceToY(a.price);
+    if (l === null || y === null) return null;
+    const time = logicalToTime(l + dl, this.times, this.tfSec);
+    const price = this.alertPriceAtY(y + dy);
+    return time === null || price === null ? null : { time, price };
+  }
+
+  /**
+   * Bản dời `dx`, `dy` px của hình (paste). Thời gian bắt mốc nến (trừ brush), giá không kẹp khung.
+   * Nếu cả hình nằm ngoài khung giá theo chiều dọc → dời vào giữa khung.
+   */
+  offsetDrawing(d: Drawing, dx: number, dy: number): Drawing | null {
+    if (!this.candles.length) return null;
+    const snap = d.kind !== 'brush';
+    const unproject = (x: number, y: number): Anchor | null => {
+      const raw = this.xToLogical(x);
+      const price = this.priceAtY(y);
+      if (raw === null || price === null || !(price > 0)) return null;
+      const time = logicalToTime(snap ? Math.round(raw) : raw, this.times, this.tfSec);
+      return time === null ? null : { time, price: this.roundPrice(price) };
+    };
+    const project = (a: Anchor) => this.anchorToPoint(a);
+    const ys = d.points.map(a => this.priceToY(a.price));
+    const extra = ys.every((y): y is number => y !== null) ? recenterDy(ys.map(y => y + dy), this.chart.paneSize(0).height) : 0;
+    return offsetDrawing(d, dx, dy + extra, project, unproject);
+  }
+
+  /** Thời điểm cách `time` đúng `bars` nến (theo chỉ số nến của khung đang xem). */
+  timeAfter(time: number, bars: number): number | null {
+    const l = timeToLogical(time, this.times, this.tfSec);
+    return l === null ? null : logicalToTime(l + bars, this.times, this.tfSec);
+  }
+
+  /** So sánh thời gian theo chỉ số nến: a − b (số nến, phân số). */
+  barsFrom(a: number, b: number): number {
+    const la = timeToLogical(a, this.times, this.tfSec);
+    const lb = timeToLogical(b, this.times, this.tfSec);
+    return la === null || lb === null ? 0 : la - lb;
+  }
+
+  /** Khoảng giá ứng với `frac` chiều cao khung giá, tính từ y. */
+  priceSpanAt(y: number, frac: number): number {
+    const h = this.chart.paneSize(0).height;
+    const a = this.candleSeries.coordinateToPrice(y);
+    const b = this.candleSeries.coordinateToPrice(y + h * frac);
+    return a === null || b === null ? 0 : Math.abs(a - b);
+  }
+
+  /** Bước giá nhỏ nhất (tick) theo số lẻ đang hiển thị. */
+  priceTick(): number {
+    return 10 ** -this.precision;
+  }
+
+  roundPrice(price: number): number {
+    return Number(price.toFixed(this.precision));
+  }
+
+  /** Giá tại y (không kẹp khung, không làm tròn). */
+  priceAtY(y: number): number | null {
+    return this.candleSeries.coordinateToPrice(y);
+  }
+
+  /** Số nến (nguyên) giữa 2 toạ độ x. */
+  barsBetween(x1: number, x2: number): number {
+    const a = this.xToLogical(x1);
+    const b = this.xToLogical(x2);
+    return a === null || b === null ? 0 : Math.round(b - a);
+  }
+
+  /** Có nằm trong khung giá (không phải trục giá / trục thời gian) không. */
+  inPane(x: number, y: number): boolean {
+    const pane = this.chart.paneSize(0);
+    return x >= 0 && x <= pane.width && y >= 0 && y <= pane.height;
+  }
+
+  /** Hình có đang bị khoá không (riêng hoặc "Khoá tất cả"). */
+  drawingLocked(d: Drawing): boolean {
+    return isLocked(d, this.drawingsLockAll);
+  }
+
+  /** Hình vẽ dưới con trỏ: tay nắm của hình đang chọn trước, rồi thân hình (mới nhất trước). */
+  drawingAt(x: number, y: number): DrawingHit | null {
+    if (!this.drawingsVisible || !this.candles.length || !this.inPane(x, y)) return null;
+    const p = { x, y };
+    const project = (d: Drawing) => {
+      const pts = d.points.map(a => this.anchorToPoint(a));
+      return pts.every(Boolean) ? (pts as Pt[]) : null;
+    };
+    const selected = this.drawings.find(d => d.id === this.selectedDrawingId);
+    // Hình khoá không có tay nắm.
+    if (selected && !isLocked(selected, this.drawingsLockAll)) {
+      const pts = project(selected);
+      const h = pts ? hitHandle(selected.kind, pts, p) : -1;
+      if (h >= 0) return { drawing: selected, part: h };
+    }
+    for (let i = this.drawings.length - 1; i >= 0; i--) {
+      const d = this.drawings[i]!;
+      const pts = project(d);
+      if (pts && hitBody(d.kind, pts, p)) return { drawing: d, part: 'body' };
+    }
+    return null;
+  }
+
   private onLiveCandle(c: Candle): void {
     const last = this.candles.at(-1);
     if (last && c.time < last.time) return;
     if (last && c.time === last.time) this.candles[this.candles.length - 1] = c;
-    else this.candles.push(c);
+    else {
+      this.candles.push(c);
+      this.times.push(c.time);
+    }
     this.candleSeries.update(this.toCandle(c));
     // Nguồn đơn lẻ / tổng: nến đang chạy chưa có volume của nguồn đó → để trống.
     const single = this.volAgg && this.volSource !== 'futures' && this.volSource !== 'stacked';
@@ -514,6 +730,7 @@ export class ChartController {
   }
 
   private setAllData(): void {
+    this.times = this.candles.map(c => c.time);
     this.applyPriceFormat();
     this.candleSeries.setData(this.candles.map(c => this.toCandle(c)));
     this.refreshVolume();

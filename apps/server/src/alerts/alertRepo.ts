@@ -161,8 +161,10 @@ export class AlertRepo {
   updateTpHit(id: number, hitTp: SetupHitTp, isFinal = false): PriceAlert | null {
     return this.db.transaction(() => {
       const curr = this.get(id);
-      if (!curr) return null;
-      const hitTps = [...(curr.hitTps?.filter(h => h.index !== hitTp.index) ?? []), hitTp].sort((a, b) => a.index - b.index);
+      // Đã đóng vị thế / TP này đã ghi nhận (đường nhanh + nến 1m, tick dồn) → null để không báo lặp.
+      if (!curr || (curr.status !== 'TRIGGERED' && curr.status !== 'TP_HIT')) return null;
+      if (curr.hitTps?.some(h => h.index === hitTp.index)) return null;
+      const hitTps = [...(curr.hitTps ?? []), hitTp].sort((a, b) => a.index - b.index);
       const maxRr = Math.max(...hitTps.map(h => h.riskReward));
       const nextStatus: PriceAlertStatus = isFinal ? 'CLOSED' : 'TP_HIT';
 
@@ -181,7 +183,7 @@ export class AlertRepo {
 
   updateSlHit(id: number, price: number, atSec: number, realizedRr: number): PriceAlert | null {
     return this.db.transaction(() => {
-      this.db
+      const { changes } = this.db
         .prepare(
           `UPDATE price_alerts
            SET status = 'SL_HIT', status_at = ?, trigger_price = ?, realized_rr = ?, note = 'chạm SL'
@@ -189,7 +191,8 @@ export class AlertRepo {
         )
         .run(atSec, price, realizedRr, id);
 
-      return this.get(id);
+      // Không đổi dòng nào = đã đóng (SL / TP cuối) trước đó → null để không báo lặp.
+      return changes > 0 ? this.get(id) : null;
     })();
   }
 

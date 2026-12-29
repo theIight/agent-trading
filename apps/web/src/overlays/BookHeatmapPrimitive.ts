@@ -17,6 +17,7 @@ import {
   heatBands,
   heatIxRange,
   heatLayers,
+  heatRowRect,
   heatScale,
   heatStats,
   intensityOf,
@@ -188,7 +189,8 @@ class Renderer implements IPrimitivePaneRenderer {
           const yHigh = yOf(low + h.bucket);
           if (yLow === null || yHigh === null || yLow < 0 || yHigh > mediaSize.height) continue;
           const layers = single ? 1 : heatLayers(this.mergedCount[i >> 1]!, w);
-          this.rects[(layers - 1) * 256 + intensityOf(q, scale)]!.push(x1, yHigh, w, Math.max(1, yLow - yHigh));
+          const row = heatRowRect(yLow, yHigh, s.bookHeatThickPx);
+          this.rects[(layers - 1) * 256 + intensityOf(q, scale)]!.push(x1, row.y, w, row.h);
         }
       }
       for (let l = 0; l < 4; l++) {
@@ -221,7 +223,8 @@ class Renderer implements IPrimitivePaneRenderer {
           if (yLow === null || yHigh === null || yLow < 0 || yHigh > mediaSize.height) continue;
           c.globalAlpha = alpha;
           c.fillStyle = pal[intensityOf(q, scale)]!;
-          c.fillRect(xStart, yHigh, w, Math.max(1, yLow - yHigh));
+          const row = heatRowRect(yLow, yHigh, s.bookHeatThickPx);
+          c.fillRect(xStart, row.y, w, row.h);
         }
         c.globalAlpha = 1;
       }

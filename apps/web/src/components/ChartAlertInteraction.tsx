@@ -3,6 +3,7 @@ import { describeChartAlert, type ChartAlert } from '@wca/shared';
 import type { ChartController } from '../chart/ChartController.ts';
 import { isDragging } from '../chart/alertInteraction.ts';
 import { useChartAlertsStore } from '../store/useChartAlertsStore.ts';
+import { useDrawingsStore } from '../store/useDrawingsStore.ts';
 
 interface Props {
   containerRef: RefObject<HTMLDivElement | null>;
@@ -64,6 +65,8 @@ export function ChartAlertInteraction({ containerRef, controllerRef, resetKey }:
     };
     const recheck = () => {
       if (dragRef.current) return;
+      // Đang dùng công cụ vẽ → không hiện mô tả alert.
+      if (useDrawingsStore.getState().tool !== 'cursor') return hide();
       const hit = mouse ? controllerRef.current?.alertAt(mouse.x, mouse.y) : null;
       if (hit && mouse) show(hit, mouse.x, false);
       else hide();
@@ -146,6 +149,17 @@ export function ChartAlertInteraction({ containerRef, controllerRef, resetKey }:
       window.addEventListener('blur', onDragBlur);
     };
     const onWheel = () => requestAnimationFrame(recheck);
+    // Nhấp đúp đúng line → form sửa.
+    const onDbl = (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      const { x, y } = local(e);
+      const hit = controllerRef.current?.alertAt(x, y);
+      if (!hit) return;
+      e.stopPropagation();
+      e.preventDefault();
+      hide();
+      useChartAlertsStore.getState().openEdit(hit);
+    };
 
     cancelRef.current = () => {
       endDrag(false);
@@ -153,6 +167,7 @@ export function ChartAlertInteraction({ containerRef, controllerRef, resetKey }:
       hide();
     };
     el.addEventListener('mousedown', onDown, true);
+    el.addEventListener('dblclick', onDbl, true);
     el.addEventListener('mousemove', onMove, true);
     el.addEventListener('mouseleave', onLeave);
     el.addEventListener('wheel', onWheel, { passive: true });
@@ -162,6 +177,7 @@ export function ChartAlertInteraction({ containerRef, controllerRef, resetKey }:
       cancelRef.current();
       clearInterval(timer);
       el.removeEventListener('mousedown', onDown, true);
+      el.removeEventListener('dblclick', onDbl, true);
       el.removeEventListener('mousemove', onMove, true);
       el.removeEventListener('mouseleave', onLeave);
       el.removeEventListener('wheel', onWheel);

@@ -18,6 +18,9 @@ import { ChartAlertDialog } from './ChartAlertDialog.tsx';
 import { ChartAlertInteraction } from './ChartAlertInteraction.tsx';
 import { ChartAlertsBadge } from './ChartAlertsBadge.tsx';
 import { useChartAlertsStore } from '../store/useChartAlertsStore.ts';
+import { useDrawingsStore } from '../store/useDrawingsStore.ts';
+import { DrawingToolbar } from './DrawingToolbar.tsx';
+import { DrawingInteraction } from './DrawingInteraction.tsx';
 import { aggCoverageFrom } from '../chart/volumeView.ts';
 import { DEFAULT_TITLE, TabTitleController } from '../chart/tabTitle.ts';
 import { fetchKlines } from '../api/client.ts';
@@ -203,7 +206,7 @@ export function ChartView({ onStatus, onReady, snapshot = false }: Props) {
     overlayRef.current?.setSetupView({ selectedSetup, showReferenceSetups });
   }, [selectedSetup, showReferenceSetups]);
 
-  const { alerts: chartAlerts, loadAlerts: loadChartAlerts, toast: chartToast, setToast: setChartToast } = useChartAlertsStore();
+  const { alerts: chartAlerts, visible: chartAlertsVisible, loadAlerts: loadChartAlerts, toast: chartToast, setToast: setChartToast } = useChartAlertsStore();
 
   useEffect(() => {
     if (!snapshot) void loadChartAlerts(symbol);
@@ -211,9 +214,21 @@ export function ChartView({ onStatus, onReady, snapshot = false }: Props) {
 
   useEffect(() => {
     if (!snapshot && controllerRef.current) {
-      controllerRef.current.setChartAlerts(chartAlerts.filter(a => a.symbol === symbol.toUpperCase() && a.status === 'ACTIVE'));
+      // Ẩn → không vẽ line nào; alertAt dò trên danh sách này nên hover / kéo / menu xoá cũng tắt theo.
+      controllerRef.current.setChartAlerts(
+        chartAlertsVisible ? chartAlerts.filter(a => a.symbol === symbol.toUpperCase() && a.status === 'ACTIVE') : [],
+      );
     }
-  }, [chartAlerts, symbol, snapshot]);
+  }, [chartAlerts, chartAlertsVisible, symbol, snapshot]);
+
+  // Hình vẽ tay (localStorage) của symbol đang xem; trang snapshot không vẽ.
+  const drawings = useDrawingsStore(s => s.all[symbol.toUpperCase()]);
+  const selectedDrawing = useDrawingsStore(s => s.selectedId);
+  const drawingsVisible = useDrawingsStore(s => s.visible);
+  const drawingsLockAll = useDrawingsStore(s => s.lockAll);
+  useEffect(() => {
+    if (!snapshot) controllerRef.current?.setDrawings(drawings ?? [], selectedDrawing, drawingsVisible, drawingsLockAll);
+  }, [drawings, selectedDrawing, drawingsVisible, drawingsLockAll, snapshot]);
 
   useEffect(() => {
     if (!chartToast) return;
@@ -267,6 +282,8 @@ export function ChartView({ onStatus, onReady, snapshot = false }: Props) {
           «
         </button>
       )}
+      {!snapshot && <DrawingToolbar symbol={symbol} />}
+      {!snapshot && <DrawingInteraction containerRef={containerRef} controllerRef={controllerRef} symbol={symbol} resetKey={`${symbol}|${tf}`} />}
       {!snapshot && <ChartContextMenu containerRef={containerRef} controllerRef={controllerRef} resetKey={`${symbol}|${tf}`} />}
       {!snapshot && <ChartAlertInteraction containerRef={containerRef} controllerRef={controllerRef} resetKey={`${symbol}|${tf}`} />}
       {!snapshot && <ChartScaleControls controllerRef={controllerRef} />}

@@ -3,6 +3,23 @@ import { describeChartAlert, type ChartAlert } from '@wca/shared';
 import type { ChartController } from '../chart/ChartController.ts';
 import { clampMenuPosition } from '../chart/copyPrice.ts';
 import { useChartAlertsStore } from '../store/useChartAlertsStore.ts';
+import { ALERT_COLORS } from '../chart/alertInteraction.ts';
+import { useDrawingsStore } from '../store/useDrawingsStore.ts';
+import { useAppStore } from '../store/useAppStore.ts';
+import { DRAWING_COLORS, type Drawing } from '../drawing/model.ts';
+
+const DRAWING_NAMES: Record<Drawing['kind'], string> = {
+  hline: 'Đường ngang',
+  trend: 'Trendline',
+  ray: 'Ray',
+  rect: 'Hộp chữ nhật',
+  brush: 'Brush',
+  long: 'Long position',
+  short: 'Short position',
+  priceRange: 'Price range',
+};
+/** Loại có màu cố định (xanh/đỏ) → không có chọn màu. */
+const FIXED_COLOR = new Set<Drawing['kind']>(['long', 'short', 'priceRange']);
 
 interface Props {
   containerRef: RefObject<HTMLDivElement | null>;
@@ -18,6 +35,8 @@ interface MenuState {
   close: string | null;
   /** Chuột phải đúng line alert → menu riêng của alert. */
   alert: ChartAlert | null;
+  /** Chuột phải đúng hình vẽ (khi không trúng line alert) → menu của hình. */
+  drawing: Drawing | null;
   last: number | null;
   precision: number;
 }
@@ -58,7 +77,10 @@ export function ChartContextMenu({ containerRef, controllerRef, resetKey }: Prop
       const ctrl = controllerRef.current;
       const at = ctrl?.priceAt(x, y) ?? null;
       setPos(null);
-      setMenu(ctrl && at ? { x, y, ...at, alert: ctrl.alertAt(x, y), last: ctrl.lastPrice(), precision: ctrl.getPrecision() } : null);
+      const alert = ctrl?.alertAt(x, y) ?? null;
+      const drawing = !alert ? (ctrl?.drawingAt(x, y)?.drawing ?? null) : null;
+      if (drawing) useDrawingsStore.getState().select(drawing.id);
+      setMenu(ctrl && at ? { x, y, ...at, alert, drawing, last: ctrl.lastPrice(), precision: ctrl.getPrecision() } : null);
     };
     el.addEventListener('contextmenu', onContext);
     return () => el.removeEventListener('contextmenu', onContext);
@@ -112,6 +134,16 @@ export function ChartContextMenu({ containerRef, controllerRef, resetKey }: Prop
     }
   };
 
+  const recolorAlert = async (alert: ChartAlert, color: string) => {
+    setMenu(null);
+    if (color === alert.color.toLowerCase()) return;
+    try {
+      await useChartAlertsStore.getState().editAlert(alert.id, { color });
+    } catch (err) {
+      setToast({ text: `Lỗi đổi màu alert: ${(err as Error).message}`, error: true });
+    }
+  };
+
   const deleteAlert = async (alert: ChartAlert) => {
     setMenu(null);
     try {
@@ -134,7 +166,63 @@ export function ChartContextMenu({ containerRef, controllerRef, resetKey }: Prop
           style={{ left: pos?.left ?? menu.x, top: pos?.top ?? menu.y, visibility: pos ? 'visible' : 'hidden' }}
           onContextMenu={e => e.preventDefault()}
         >
-          {menu.alert && desc ? (
+          {menu.drawing ? (
+            <>
+              <div className="menu-head">
+                <b>{DRAWING_NAMES[menu.drawing.kind]}</b>
+              </div>
+              {!FIXED_COLOR.has(menu.drawing.kind) && (
+                <div className="menu-colors" role="group" aria-label="Màu hình vẽ">
+                  {DRAWING_COLORS.map(color => (
+                    <button
+                      key={color}
+                      type="button"
+                      className={color === menu.drawing!.color ? 'active' : ''}
+                      style={{ background: color }}
+                      title={color}
+                      aria-label={`Màu ${color}`}
+                      onClick={() => {
+                        setMenu(null);
+                        useDrawingsStore.getState().update(useAppStore.getState().symbol, { ...menu.drawing!, color });
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenu(null);
+                  useDrawingsStore.getState().copy(menu.drawing!);
+                  useChartAlertsStore.getState().setToast({ text: 'Đã copy hình vẽ — Ctrl+V để dán' });
+                }}
+              >
+                📋 Copy <span className="menu-hint">Ctrl+C</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenu(null);
+                  useDrawingsStore.getState().toggleLock(useAppStore.getState().symbol, menu.drawing!.id);
+                }}
+              >
+                {menu.drawing.locked ? '🔓 Mở khoá' : '🔒 Khoá'}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-danger"
+                onClick={() => {
+                  setMenu(null);
+                  useDrawingsStore.getState().remove(useAppStore.getState().symbol, menu.drawing!.id);
+                }}
+              >
+                🗑️ Xoá hình vẽ
+              </button>
+            </>
+          ) : menu.alert && desc ? (
             <>
               <div className="menu-head">
                 <b>{desc.title}</b>
@@ -142,6 +230,29 @@ export function ChartContextMenu({ containerRef, controllerRef, resetKey }: Prop
                   <span key={line}>{line}</span>
                 ))}
               </div>
+              <div className="menu-colors" role="group" aria-label="Màu alert">
+                {ALERT_COLORS.map(c => (
+                  <button
+                    key={c.hex}
+                    type="button"
+                    className={c.hex === menu.alert!.color.toLowerCase() ? 'active' : ''}
+                    style={{ background: c.hex }}
+                    title={c.name}
+                    aria-label={`Màu ${c.name}`}
+                    onClick={() => void recolorAlert(menu.alert!, c.hex)}
+                  />
+                ))}
+              </div>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenu(null);
+                  useChartAlertsStore.getState().openEdit(menu.alert!);
+                }}
+              >
+                ✏️ Sửa alert
+              </button>
               <button type="button" role="menuitem" onClick={() => void copy(String(menu.alert!.price))}>
                 Copy giá <b>{menu.alert.price}</b>
               </button>

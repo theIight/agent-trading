@@ -1,7 +1,26 @@
 import { create } from 'zustand';
-import type { ChartAlert } from '@wca/shared';
-import { createChartAlert, deleteChartAlert, fetchChartAlerts, updateChartAlertPrice } from '../api/client.ts';
+import type { ChartAlert, ChartAlertPatch } from '@wca/shared';
+import { createChartAlert, deleteChartAlert, fetchChartAlerts, updateChartAlert, updateChartAlertPrice } from '../api/client.ts';
 import { playAlertSound } from '../chart/sound.ts';
+
+const VISIBLE_KEY = 'wca:showChartAlerts';
+
+/** Đọc trạng thái hiện line alert trên chart (mặc định hiện; localStorage lỗi → hiện). */
+export function loadAlertsVisible(): boolean {
+  try {
+    return localStorage.getItem(VISIBLE_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+function saveAlertsVisible(v: boolean): void {
+  try {
+    localStorage.setItem(VISIBLE_KEY, v ? '1' : '0');
+  } catch {
+    // Không lưu được: chỉ mất lựa chọn.
+  }
+}
 
 interface ChartAlertsState {
   currentSymbol: string | null;
@@ -9,11 +28,17 @@ interface ChartAlertsState {
   loading: boolean;
   error: string | null;
   dialogPrice: number | null;
+  /** Alert đang mở form sửa (null = không sửa). */
+  editingAlert: ChartAlert | null;
   toast: { text: string; error?: boolean } | null;
+  /** Vẽ line alert trên chart; ẩn chỉ tắt phần vẽ, alert vẫn chạy ở server. */
+  visible: boolean;
 
+  setVisible: (visible: boolean) => void;
   setToast: (toast: { text: string; error?: boolean } | null) => void;
   openDialog: (price: number) => void;
   closeDialog: () => void;
+  openEdit: (alert: ChartAlert) => void;
   loadAlerts: (symbol: string) => Promise<void>;
   addAlert: (data: {
     symbol: string;
@@ -25,6 +50,8 @@ interface ChartAlertsState {
   }) => Promise<ChartAlert>;
   /** Dời giá: cập nhật ngay trên chart, lỗi → về giá cũ và ném lỗi. */
   moveAlert: (id: string, price: number) => Promise<void>;
+  /** Sửa alert (form / đổi màu nhanh); lỗi → tải lại danh sách và ném lỗi. */
+  editAlert: (id: string, patch: ChartAlertPatch) => Promise<ChartAlert>;
   removeAlert: (id: string) => Promise<void>;
   onTriggered: (alert: ChartAlert, triggerPrice: number) => void;
 }
@@ -38,11 +65,18 @@ export const useChartAlertsStore = create<ChartAlertsState>((set, get) => ({
   loading: false,
   error: null,
   dialogPrice: null,
+  editingAlert: null,
   toast: null,
+  visible: loadAlertsVisible(),
 
+  setVisible: visible => {
+    saveAlertsVisible(visible);
+    set({ visible });
+  },
   setToast: toast => set({ toast }),
-  openDialog: price => set({ dialogPrice: price }),
-  closeDialog: () => set({ dialogPrice: null }),
+  openDialog: price => set({ dialogPrice: price, editingAlert: null }),
+  closeDialog: () => set({ dialogPrice: null, editingAlert: null }),
+  openEdit: alert => set({ editingAlert: alert, dialogPrice: null }),
 
   loadAlerts: async (symbol: string) => {
     set({ currentSymbol: symbol, loading: true, error: null });
@@ -60,6 +94,8 @@ export const useChartAlertsStore = create<ChartAlertsState>((set, get) => ({
 
   addAlert: async data => {
     const alert = await createChartAlert(data);
+    // Đặt alert mới khi đang ẩn → hiện lại để thấy line vừa đặt.
+    if (!get().visible) get().setVisible(true);
     if (get().currentSymbol === data.symbol.toUpperCase()) {
       set(s => ({
         alerts: [alert, ...s.alerts.filter(a => a.id !== alert.id)],
@@ -84,6 +120,18 @@ export const useChartAlertsStore = create<ChartAlertsState>((set, get) => ({
         // Đồng bộ lại với server (alert đã kích hoạt / bị xoá ở tab khác).
         if (get().currentSymbol === prev.symbol) void get().loadAlerts(prev.symbol);
       }
+      throw err;
+    }
+  },
+
+  editAlert: async (id, patch) => {
+    try {
+      const saved = await updateChartAlert(id, patch);
+      set(s => ({ alerts: s.alerts.map(a => (a.id === id ? saved : a)) }));
+      return saved;
+    } catch (err) {
+      const sym = get().currentSymbol;
+      if (sym) void get().loadAlerts(sym);
       throw err;
     }
   },

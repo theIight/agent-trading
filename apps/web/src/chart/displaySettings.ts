@@ -15,6 +15,8 @@ export interface DisplaySettings {
   heatmapOpacity: number;
   /** Hệ số độ đậm heatmap sổ lệnh. */
   bookHeatOpacity: number;
+  /** Độ dày tối thiểu dải heatmap sổ lệnh (px): cao ô = max(chiều cao bucket, giá trị này), căn giữa bucket. */
+  bookHeatThickPx: number;
   /** Heatmap sổ lệnh: ẩn ô dưới phân vị này (%). */
   bookHeatHidePct: number;
   /**
@@ -58,6 +60,7 @@ export const DEFAULT_DISPLAY: DisplaySettings = {
   spikeX: 3,
   heatmapOpacity: 1,
   bookHeatOpacity: 1,
+  bookHeatThickPx: 1,
   bookHeatHidePct: 20,
   bookHeatMinQty: {},
   bookHeatLabels: 12,
@@ -83,6 +86,7 @@ export const DISPLAY_RANGES: Record<NumKey, { min: number; max: number; step: nu
   spikeX: { min: 2, max: 6, step: 0.5, label: 'Ngưỡng đột biến volume trên chart', unit: '×' },
   heatmapOpacity: { min: 0.2, max: 1.5, step: 0.1, label: 'Độ đậm heatmap thanh lý', unit: '×' },
   bookHeatOpacity: { min: 0.2, max: 1.5, step: 0.1, label: 'Độ đậm heatmap sổ lệnh', unit: '×' },
+  bookHeatThickPx: { min: 1, max: 8, step: 0.5, label: 'Độ dày dải heatmap sổ lệnh', unit: 'px' },
   bookHeatHidePct: { min: 0, max: 95, step: 5, label: 'Heatmap sổ lệnh: ẩn ô nhỏ dưới phân vị', unit: '%' },
   bookHeatLabels: { min: 0, max: 30, step: 1, label: 'Heatmap sổ lệnh: số nhãn khối lượng', unit: '' },
   bubbleMinX: { min: 1, max: 5, step: 0.5, label: 'Bong bóng thanh lý: chỉ hiện cụm ≥', unit: '× ngưỡng' },

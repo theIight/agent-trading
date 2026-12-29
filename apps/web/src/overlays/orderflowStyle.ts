@@ -20,7 +20,6 @@ const HEAT_LIGHT: [number, Rgb][] = [
 ];
 
 const SIDE_RGB: Record<'BID' | 'ASK', Rgb> = { BID: [38, 166, 154], ASK: [239, 83, 80] };
-const PULLED_RGB: Rgb = [180, 180, 180];
 
 /** Alpha gốc của dải tường (nhân với `ofOpacity`); chế độ bookmap còn nhân thêm (0.5 + ratio) để tường lớn sáng hơn. */
 export const OF_FILL_ALPHA = { bookmap: 0.45, side: 0.3 } as const;
@@ -71,10 +70,6 @@ type OfSettings = Pick<DisplaySettings, 'ofColorMode' | 'ofWidthX' | 'ofOpacity'
 /** Kiểu vẽ cuối của một vạch order flow. POC / vạch không có `kind` giữ nguyên model. */
 export function wallStyle(item: OrderflowLineItem, s: OfSettings, light = false): WallStyle {
   const keep: WallStyle = { fill: item.color, text: item.textColor, width: item.width, label: item.label };
-  if (item.kind === 'pulled') {
-    if (s.ofColorMode !== 'bookmap') return keep;
-    return { ...keep, fill: rgba(PULLED_RGB, 0.4 * s.ofOpacity) };
-  }
   if (item.kind !== 'wall' || !item.side) return keep;
   const width = Math.max(1, Math.round(item.width * s.ofWidthX * 10) / 10);
   if (s.ofColorMode === 'bookmap') {

@@ -2,22 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { CHART_ALERT_NOTE_MAX } from '@wca/shared';
 import { useChartAlertsStore } from '../store/useChartAlertsStore.ts';
 import { hexToRgba } from '../chart/sound.ts';
-
-const PRESET_COLORS = [
-  { name: 'Vàng', hex: '#f59e0b' },
-  { name: 'Xanh dương', hex: '#3b82f6' },
-  { name: 'Xanh lục', hex: '#10b981' },
-  { name: 'Đỏ', hex: '#ef4444' },
-  { name: 'Tím', hex: '#a855f7' },
-  { name: 'Trắng', hex: '#f8fafc' },
-];
+import { ALERT_COLORS, chartAlertPatch } from '../chart/alertInteraction.ts';
 
 interface Props {
   symbol: string;
 }
 
 export function ChartAlertDialog({ symbol }: Props) {
-  const { dialogPrice, closeDialog, addAlert, setToast } = useChartAlertsStore();
+  const { dialogPrice, editingAlert, closeDialog, addAlert, editAlert, setToast } = useChartAlertsStore();
   const [priceStr, setPriceStr] = useState('');
   const [type, setType] = useState<'once' | 'every'>('once');
   const [color, setColor] = useState('#f59e0b');
@@ -27,15 +19,22 @@ export function ChartAlertDialog({ symbol }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (dialogPrice !== null) {
+    if (editingAlert) {
+      setPriceStr(String(editingAlert.price));
+      setType(editingAlert.type);
+      setColor(editingAlert.color);
+      setOpacity(editingAlert.opacity);
+      setNote(editingAlert.note ?? '');
+    } else if (dialogPrice !== null) {
       setPriceStr(String(dialogPrice));
       setNote('');
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }
-  }, [dialogPrice]);
+    } else return;
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, [dialogPrice, editingAlert]);
 
-  if (dialogPrice === null) return null;
+  if (dialogPrice === null && !editingAlert) return null;
+  const editing = editingAlert;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,6 +45,21 @@ export function ChartAlertDialog({ symbol }: Props) {
     }
 
     setSubmitting(true);
+    if (editing) {
+      const patch = chartAlertPatch(editing, { price: p, type, color, opacity, note });
+      try {
+        if (Object.keys(patch).length) {
+          await editAlert(editing.id, patch);
+          setToast({ text: `Đã sửa alert giá ${p}` });
+        }
+      } catch (err) {
+        setToast({ text: `Lỗi sửa alert: ${(err as Error).message}`, error: true });
+      } finally {
+        setSubmitting(false);
+        closeDialog();
+      }
+      return;
+    }
     try {
       await addAlert({
         symbol,
@@ -70,7 +84,7 @@ export function ChartAlertDialog({ symbol }: Props) {
     <div className="chart-alert-backdrop" onClick={closeDialog}>
       <div className="chart-alert-modal" onClick={e => e.stopPropagation()} role="dialog" aria-labelledby="chart-alert-title">
         <div className="chart-alert-header">
-          <h3 id="chart-alert-title">🔔 Đặt alert giá · {symbol}</h3>
+          <h3 id="chart-alert-title">{editing ? '✏️ Sửa alert' : '🔔 Đặt alert giá'} · {editing?.symbol ?? symbol}</h3>
           <button type="button" className="close-btn" onClick={closeDialog} aria-label="Đóng">
             ✕
           </button>
@@ -132,11 +146,11 @@ export function ChartAlertDialog({ symbol }: Props) {
           <div className="form-group">
             <label>Màu sắc:</label>
             <div className="color-palette">
-              {PRESET_COLORS.map(c => (
+              {ALERT_COLORS.map(c => (
                 <button
                   key={c.hex}
                   type="button"
-                  className={`color-btn ${color === c.hex ? 'active' : ''}`}
+                  className={`color-btn ${color.toLowerCase() === c.hex ? 'active' : ''}`}
                   style={{ backgroundColor: c.hex }}
                   onClick={() => setColor(c.hex)}
                   title={c.name}
@@ -177,7 +191,7 @@ export function ChartAlertDialog({ symbol }: Props) {
               Hủy
             </button>
             <button type="submit" className="btn-submit" disabled={submitting}>
-              {submitting ? 'Đang tạo...' : 'Tạo alert'}
+              {submitting ? 'Đang lưu...' : editing ? 'Lưu' : 'Tạo alert'}
             </button>
           </div>
         </form>

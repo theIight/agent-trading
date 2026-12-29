@@ -7,7 +7,7 @@ interface Props {
 }
 
 export function ChartAlertsBadge({ symbol }: Props) {
-  const { alerts, removeAlert, setToast } = useChartAlertsStore();
+  const { alerts, removeAlert, setToast, visible, setVisible, openEdit } = useChartAlertsStore();
   const [open, setOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
 
@@ -40,9 +40,18 @@ export function ChartAlertsBadge({ symbol }: Props) {
     <div className="chart-alerts-badge-wrap" ref={popoverRef}>
       <button
         type="button"
-        className="chart-alerts-badge-btn"
+        className="chart-alerts-badge-btn chart-alerts-eye-btn"
+        onClick={() => setVisible(!visible)}
+        title={visible ? 'Ẩn alert trên chart' : 'Hiện alert trên chart'}
+        aria-pressed={!visible}
+      >
+        {visible ? '👁' : '🙈'}
+      </button>
+      <button
+        type="button"
+        className={`chart-alerts-badge-btn${visible ? '' : ' is-hidden'}`}
         onClick={() => setOpen(prev => !prev)}
-        title={`Có ${currentAlerts.length} alert giá đang canh trên ${symbol}`}
+        title={`Có ${currentAlerts.length} alert giá đang canh trên ${symbol}${visible ? '' : ' (đang ẩn trên chart)'}`}
       >
         🔔 {currentAlerts.length}
       </button>
@@ -65,6 +74,17 @@ export function ChartAlertsBadge({ symbol }: Props) {
                 />
                 <span className="price">{a.price}</span>
                 <span className="type-tag">{a.type === 'once' ? '1 lần' : 'Mỗi lần'}</span>
+                <button
+                  type="button"
+                  className="del-btn edit-btn"
+                  onClick={() => {
+                    setOpen(false);
+                    openEdit(a);
+                  }}
+                  title="Sửa alert này"
+                >
+                  ✏️
+                </button>
                 <button
                   type="button"
                   className="del-btn"

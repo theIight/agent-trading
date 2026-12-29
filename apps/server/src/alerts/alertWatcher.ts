@@ -19,6 +19,8 @@ import {
 } from './alertLogic.ts';
 import type { AlertRepo } from './alertRepo.ts';
 import type { PriceFeed } from './priceFeed.ts';
+import { advanceRefined, formatRefined, startRefined, type RefinedOptions } from './refinedEntry.ts';
+import type { RefinedTradeRepo } from './refinedTradeRepo.ts';
 import type { SetupHistoryRepo } from './setupHistoryRepo.ts';
 
 // Canh giá chạm vùng entry & TP/SL: nghe `result` → đặt alert; mỗi phút (đóng nến + 3s) kiểm nến 1m đã đóng; đường nhanh qua PriceFeed.
@@ -38,6 +40,8 @@ export interface AlertDestination {
 export interface AlertWatcherOptions {
   repo: AlertRepo;
   historyRepo?: SetupHistoryRepo;
+  /** Entry tinh chỉnh theo nến đảo chiều 1m (shadow); thiếu = tắt. */
+  refined?: { repo: RefinedTradeRepo; options: RefinedOptions; notify: boolean };
   klines: { getKlines(opts: GetKlinesOptions): Promise<{ candles: Candle[] }> };
   /** Chỉ crypto (nguồn binance-futures). */
   isCrypto: (symbol: string) => boolean;
@@ -183,7 +187,13 @@ export class AlertWatcher {
       const inTradeBySymbol = new Map<string, PriceAlert[]>();
       for (const a of this.opts.repo.listInTrade()) inTradeBySymbol.set(a.symbol, [...(inTradeBySymbol.get(a.symbol) ?? []), a]);
 
-      const allSymbols = new Set([...bySymbol.keys(), ...inTradeBySymbol.keys()]);
+      const refinedBySymbol = new Map<string, number[]>();
+      for (const t of this.opts.refined?.repo.active() ?? []) {
+        const since = t.checkedUntil !== undefined ? t.checkedUntil + 60 : floorMinute(t.startedAt);
+        refinedBySymbol.set(t.symbol, [...(refinedBySymbol.get(t.symbol) ?? []), since]);
+      }
+
+      const allSymbols = new Set([...bySymbol.keys(), ...inTradeBySymbol.keys(), ...refinedBySymbol.keys()]);
       const lastClosed = floorMinute(nowSec) - 60;
 
       for (const symbol of allSymbols) {
@@ -192,7 +202,8 @@ export class AlertWatcher {
 
         const earliestArmed = armedAlerts.length ? Math.min(...armedAlerts.map(a => (a.checkedUntil !== undefined ? a.checkedUntil + 60 : floorMinute(a.armedAt)))) : Infinity;
         const earliestInTrade = inTradeAlerts.length ? Math.min(...inTradeAlerts.map(a => a.entryAt ?? a.statusAt)) : Infinity;
-        const earliest = Math.min(earliestArmed, earliestInTrade);
+        const earliestRefined = Math.min(...(refinedBySymbol.get(symbol) ?? [Infinity]));
+        const earliest = Math.min(earliestArmed, earliestInTrade, earliestRefined);
         const from = Math.max(earliest, floorMinute(nowSec) - (this.opts.catchUpH ?? 6) * 3600);
 
         let candles: Candle[] = [];
@@ -207,9 +218,31 @@ export class AlertWatcher {
 
         for (const a of armedAlerts) this.apply(a, evaluateCandles(a, candles, nowSec));
         for (const a of inTradeAlerts) this.checkInTradeAlert(a, candles, nowSec);
+        // Sau alert gốc: phiên tinh chỉnh vừa tạo ở trên cũng chạy luôn trên cùng loạt nến.
+        this.advanceRefinedSymbol(symbol, candles, nowSec);
       }
       this.refreshFeeds();
     });
+  }
+
+  /** Chạy các phiên/lệnh tinh chỉnh đang mở của symbol qua nến 1m đã đóng; lưu trước rồi mới báo. */
+  private advanceRefinedSymbol(symbol: string, candles: readonly Candle[], nowSec: number): void {
+    const refined = this.opts.refined;
+    if (!refined) return;
+    for (const t of refined.repo.active(symbol)) {
+      const alert = this.opts.repo.get(t.alertId);
+      if (!alert) continue;
+      const { trade, events } = advanceRefined(t, alert, candles, refined.options, nowSec);
+      if (trade === t) continue;
+      refined.repo.save(trade);
+      for (const event of events) {
+        this.bus.emit('event', { kind: 'refined', analysisId: trade.analysisId, trade, event } satisfies ProgressEvent);
+        const label = event === 'skipped' ? `huỷ (${trade.skippedReason})` : event === 'closed' ? `đóng ${trade.exitReason} ${trade.realizedR}R` : event;
+        this.log(`[refined] ${trade.symbol} setup ${trade.setupIndex + 1}: ${label}`);
+        const text = refined.notify ? formatRefined(trade, event) : null;
+        if (text) this.notifyCustom(alert, alertTag(alert) + text);
+      }
+    }
   }
 
   private checkInTradeAlert(alert: PriceAlert, candles: readonly Candle[], _nowSec: number): void {
@@ -350,6 +383,10 @@ export class AlertWatcher {
       if (this.opts.historyRepo && next.entryPrice !== undefined && next.entryAt !== undefined) {
         this.opts.historyRepo.createFromAlert(next, next.entryPrice, next.entryAt);
       }
+      if (this.opts.refined) {
+        const t = startRefined(next, next.entryAt ?? ev.at, Math.floor(this.nowMs / 1000));
+        if (this.opts.refined.repo.insertIfAbsent(t)) this.log(`[refined] ${next.symbol} setup ${next.setupIndex + 1}: canh nến đảo chiều 1m`);
+      }
       this.notify(next, ev);
     }
   }
@@ -434,6 +471,19 @@ export class AlertWatcher {
         );
 
         if (ev.hitTps.length > 0) {
+          // Ghi nhận ngay trong bộ nhớ để các tick tới trước khi job chạy không xếp hàng trùng; repo vẫn chặn báo lặp.
+          const closes = ev.slHit !== undefined || ev.hitTps.some(tp => tp.index === a.takeProfits.length - 1);
+          const marked: PriceAlert = {
+            ...a,
+            hitTps: [
+              ...(a.hitTps ?? []),
+              ...ev.hitTps.map(tp => ({ index: tp.index, price: tp.price, time: tp.time, riskReward: tp.rr, pnlPct: tp.pnlPct })),
+            ],
+          };
+          this.inTradeBySymbol.set(
+            symbol,
+            (this.inTradeBySymbol.get(symbol) ?? []).flatMap(x => (x.id !== a.id ? [x] : closes ? [] : [marked])),
+          );
           for (const tp of ev.hitTps) {
             hitSet.add(tp.index);
             void this.enqueue(() => {

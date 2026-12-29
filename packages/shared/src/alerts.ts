@@ -138,6 +138,9 @@ export interface ChartAlert {
 
 export const CHART_ALERT_NOTE_MAX = 200;
 
+/** Sửa alert (`PATCH /api/chart-alerts/:id`): chỉ các trường có mặt; `note` rỗng / null = bỏ ghi chú. */
+export type ChartAlertPatch = Partial<Pick<ChartAlert, 'price' | 'type' | 'color' | 'opacity'>> & { note?: string | null };
+
 /** Ghi chú do bản cũ tự ghi đè lúc kích hoạt ("chạm giá 58992.27") — không phải ghi chú người dùng. */
 const AUTO_NOTE_RE = /^(đã chạm giá$|chạm giá \d|nến chạm \[)/;
 
@@ -167,4 +170,87 @@ export function describeChartAlert(
     lines.push(`Báo gần nhất ${p2(d.getHours())}:${p2(d.getMinutes())} ${p2(d.getDate())}/${p2(d.getMonth() + 1)}`);
   }
   return { title: `${alert.symbol} giao cắt ${price}`, lines };
+}
+
+// ---------- Entry tinh chỉnh theo nến đảo chiều 1m (shadow, A70 @2R) ----------
+
+export const REFINED_TRADE_STATUSES = ['WATCHING', 'OPEN', 'RUNNER', 'CLOSED', 'SKIPPED'] as const;
+export type RefinedTradeStatus = (typeof REFINED_TRADE_STATUSES)[number];
+export const REFINED_SKIP_REASONS = ['SL_FIRST', 'MISSED_TP1', 'TIMEOUT', 'LOW_RR', 'MIN_SL'] as const;
+export type RefinedSkipReason = (typeof REFINED_SKIP_REASONS)[number];
+export const REFINED_EXIT_REASONS = ['SL', 'BE', 'TARGET_FULL', 'RUNNER_TP', 'TIMEOUT'] as const;
+export type RefinedExitReason = (typeof REFINED_EXIT_REASONS)[number];
+
+/**
+ * Lệnh tinh chỉnh song song (shadow) của một alert gốc: sau khi alert khớp vùng entry, chờ nến 1m đóng cửa theo hướng lệnh
+ * có râu chạm vùng → vào ở giá đóng, SL = đáy/đỉnh nến ± buffer; chốt `targetWeight` tại `target1` (= entry ± targetR·risk),
+ * dời SL về entry, chốt `midWeight` tại `midTarget` (nếu có), phần còn lại chạy tới `runnerTarget` (TP cuối gốc). Thời gian: unix giây.
+ */
+export interface RefinedTrade {
+  alertId: number;
+  analysisId: string;
+  symbol: string;
+  setupIndex: number;
+  direction: 'LONG' | 'SHORT';
+  scope?: string;
+  status: RefinedTradeStatus;
+  /** Bắt đầu canh (= lúc alert gốc khớp). */
+  startedAt: number;
+  /** `time` nến 1m cuối đã xử lý. */
+  checkedUntil?: number;
+  skippedReason?: RefinedSkipReason;
+  entryPrice?: number;
+  /** Lúc vào = lúc đóng nến tín hiệu. */
+  entryAt?: number;
+  stopLoss?: number;
+  /** |entry − SL| / entry · 100. */
+  riskPct?: number;
+  target1?: number;
+  targetR?: number;
+  /** Tỉ trọng chốt tại target1 (1 = chốt hết khi TP cuối không xa hơn target1). */
+  targetWeight?: number;
+  /** Nấc chốt giữa (= entry ± midR·risk); thiếu khi tắt, TP cuối không xa hơn midR, hoặc lệnh tạo trước khi có nấc này. */
+  midTarget?: number;
+  midR?: number;
+  /** Tỉ trọng chốt tại midTarget, tính trên toàn lệnh. */
+  midWeight?: number;
+  midAt?: number;
+  runnerTarget?: number;
+  /** R của runnerTarget theo SL mới. */
+  runnerR?: number;
+  target1At?: number;
+  exitPrice?: number;
+  exitAt?: number;
+  exitReason?: RefinedExitReason;
+  /** R gộp đã chốt (chưa trừ phí). */
+  grossR?: number;
+  /** R thực tế = grossR − phí (theo R). Chỉ có khi CLOSED. */
+  realizedR?: number;
+  /** PnL % trên giá vào (đã trừ phí). Chỉ có khi CLOSED. */
+  pnlPct?: number;
+  /** Khối lượng gợi ý theo REFINED_RISK_USD. */
+  suggestedQty?: number;
+  /** Giá đóng nến cuối đã xử lý (để đóng khi hết giờ). */
+  lastPrice?: number;
+  updatedAt: number;
+}
+
+export interface RefinedPerformanceSummary {
+  /** Số phiên (mọi trạng thái). */
+  sessions: number;
+  watching: number;
+  open: number;
+  closed: number;
+  skipped: number;
+  skippedByReason: Partial<Record<RefinedSkipReason, number>>;
+  wins: number;
+  losses: number;
+  winRate: number;
+  totalR: number;
+  avgR: number;
+  /** Tổng R thắng / |tổng R thua|; null khi chưa có lệnh thua. */
+  profitFactor: number | null;
+  maxDrawdownR: number;
+  /** R/lệnh khi bỏ 3 lệnh lời nhất. */
+  avgRExTop3: number | null;
 }

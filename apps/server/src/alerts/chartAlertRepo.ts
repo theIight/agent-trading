@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { ChartAlert, ChartAlertStatus, ChartAlertType } from '@wca/shared';
+import type { ChartAlert, ChartAlertPatch, ChartAlertStatus, ChartAlertType } from '@wca/shared';
 import type { Db } from '../db/index.ts';
 import type { WatchedChartAlert } from './chartAlertLogic.ts';
 
@@ -103,7 +103,30 @@ export class ChartAlertRepo {
 
   /** Dời mức giá (kéo line); xoá `triggered_at` (cooldown thuộc mức cũ) và canh lại từ bây giờ. Không còn ACTIVE → null. */
   updatePrice(id: string, price: number, nowSec = Math.floor(Date.now() / 1000)): ChartAlert | null {
-    const res = this.db.prepare(`UPDATE chart_alerts SET price = ?, triggered_at = NULL, armed_at = ?, checked_until = NULL WHERE id = ? AND status = 'ACTIVE'`).run(price, nowSec, id);
+    return this.update(id, { price }, nowSec);
+  }
+
+  /**
+   * Sửa alert ACTIVE, chỉ các trường có mặt. Đổi giá → như `updatePrice` (canh lại từ bây giờ); đổi tần suất / màu /
+   * độ đậm / ghi chú không đụng mốc canh. `note` rỗng / null → bỏ ghi chú. Không còn ACTIVE / patch rỗng → null.
+   */
+  update(id: string, patch: ChartAlertPatch, nowSec = Math.floor(Date.now() / 1000)): ChartAlert | null {
+    const sets: string[] = [];
+    const args: (string | number | null)[] = [];
+    if (patch.price !== undefined) {
+      sets.push('price = ?', 'triggered_at = NULL', 'armed_at = ?', 'checked_until = NULL');
+      args.push(patch.price, nowSec);
+    }
+    const put = (col: string, v: string | number | null) => {
+      sets.push(`${col} = ?`);
+      args.push(v);
+    };
+    if (patch.type !== undefined) put('type', patch.type);
+    if (patch.color !== undefined) put('color', patch.color);
+    if (patch.opacity !== undefined) put('opacity', Math.min(1, Math.max(0.1, patch.opacity)));
+    if (patch.note !== undefined) put('note', patch.note?.trim() || null);
+    if (!sets.length) return null;
+    const res = this.db.prepare(`UPDATE chart_alerts SET ${sets.join(', ')} WHERE id = ? AND status = 'ACTIVE'`).run(...args, id);
     return res.changes > 0 ? this.get(id) : null;
   }
 
