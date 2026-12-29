@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { SetupHistoryRecord, SetupOutcome, SetupPerformanceSummary } from '@wca/shared';
 import { fetchSetupHistory, fetchSetupPerformance } from '../api/client.ts';
+import { RefinedTradesView } from './RefinedTradesView.tsx';
 
 const fmtPrice = (p?: number) => (p === undefined ? '—' : p.toLocaleString('en-US', { maximumFractionDigits: p >= 1000 ? 1 : 6 }));
 const fmtDateTime = (sec?: number) =>
@@ -23,6 +24,7 @@ export function SetupHistoryModal({ currentSymbol, onClose }: SetupHistoryModalP
   const [summary, setSummary] = useState<SetupPerformanceSummary | null>(null);
   const [history, setHistory] = useState<SetupHistoryRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [view, setView] = useState<'base' | 'refined'>('base');
 
   useEffect(() => {
     let alive = true;
@@ -68,13 +70,23 @@ export function SetupHistoryModal({ currentSymbol, onClose }: SetupHistoryModalP
                 Tất cả cặp
               </button>
             </div>
+            <div className="symbol-filter-tabs">
+              <button type="button" className={`tab-btn ${view === 'base' ? 'active' : ''}`} onClick={() => setView('base')}>
+                Setup gốc
+              </button>
+              <button type="button" className={`tab-btn ${view === 'refined' ? 'active' : ''}`} onClick={() => setView('refined')}>
+                Entry tinh chỉnh (shadow)
+              </button>
+            </div>
           </div>
           <button type="button" className="close-btn" onClick={onClose}>
             ✕
           </button>
         </div>
 
-        {summary && (
+        {view === 'refined' && <RefinedTradesView symbol={filterSymbol} />}
+
+        {view === 'base' && summary && (
           <div className="setup-perf-grid">
             <div className="perf-card">
               <div className="perf-label">Tỉ lệ thắng (Win Rate)</div>
@@ -104,7 +116,7 @@ export function SetupHistoryModal({ currentSymbol, onClose }: SetupHistoryModalP
           </div>
         )}
 
-        <div className="history-table-container">
+        {view === 'base' && <div className="history-table-container">
           {loading ? (
             <div className="loading-state muted">Đang tải lịch sử setup...</div>
           ) : history.length === 0 ? (
@@ -166,7 +178,7 @@ export function SetupHistoryModal({ currentSymbol, onClose }: SetupHistoryModalP
               </tbody>
             </table>
           )}
-        </div>
+        </div>}
       </div>
     </div>
   );

@@ -172,6 +172,7 @@ button, input { font: inherit; color: inherit; }
 }
 .chart-menu button:hover,
 .chart-menu button:focus-visible { background: var(--border); outline: none; }
+.chart-menu .menu-hint { margin-left: 16px; color: var(--muted); font-size: 11px; }
 .chart-menu b { font-weight: 600; font-variant-numeric: tabular-nums; }
 .chart-toast {
   position: absolute;
@@ -796,6 +797,8 @@ button, input { font: inherit; color: inherit; }
   top: 10px;
   right: 180px;
   z-index: 15;
+  display: flex;
+  gap: 4px;
 }
 .chart-alerts-badge-btn {
   background: var(--panel);
@@ -810,6 +813,12 @@ button, input { font: inherit; color: inherit; }
 }
 .chart-alerts-badge-btn:hover {
   background: var(--border);
+}
+.chart-alerts-eye-btn {
+  padding: 3px 6px;
+}
+.chart-alerts-badge-btn.is-hidden {
+  opacity: 0.5;
 }
 
 .chart-alerts-popover {
@@ -886,6 +895,10 @@ button, input { font: inherit; color: inherit; }
 }
 .popover-item .del-btn:hover {
   color: var(--down);
+}
+.popover-item .edit-btn:hover {
+  color: var(--text);
+  filter: brightness(1.2);
 }
 
 .chart-menu .menu-danger:hover {
@@ -1013,6 +1026,14 @@ button, input { font: inherit; color: inherit; }
 .perf-sub {
   font-size: 11px;
 }
+.setup-perf-grid.refined {
+  grid-template-columns: repeat(4, 1fr);
+}
+.refined-note {
+  font-size: 11px;
+  padding: 8px 16px 0;
+  line-height: 1.4;
+}
 
 .history-table-container {
   flex: 1;
@@ -1081,3 +1102,54 @@ button, input { font: inherit; color: inherit; }
   font-size: 13px;
 }
 
+
+/* ---------- Công cụ vẽ tay (localStorage) ---------- */
+.drawing-toolbar {
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  z-index: 4;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+}
+.drawing-toolbar button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.drawing-toolbar button:hover:not(:disabled) { background: var(--border); color: var(--text); }
+.drawing-toolbar button.active { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.drawing-toolbar button:disabled { opacity: 0.35; cursor: default; }
+.drawing-toolbar .sep { height: 1px; margin: 2px 4px; background: var(--border); }
+.chart.drawing-tool,
+.chart.drawing-tool * { cursor: crosshair !important; }
+.chart.drawing-hover,
+.chart.drawing-hover * { cursor: move !important; }
+.chart-menu .menu-colors { display: flex; gap: 6px; padding: 6px 12px; }
+.chart-menu .menu-colors button {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+}
+.chart-menu .menu-colors button.active { border-color: var(--text); }
+.chart-menu .menu-colors button:hover { filter: brightness(1.2); }
+/* Điện thoại / không có chuột: chỉ hiển thị hình vẽ, không sửa. */
+@media (max-width: 768px), (hover: none) {
+  .drawing-toolbar { display: none; }
+}

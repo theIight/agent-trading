@@ -5,7 +5,7 @@ import { openDb } from '../apps/server/src/db/index.ts';
 import { ChartAlertRepo } from '../apps/server/src/alerts/chartAlertRepo.ts';
 import { ChartAlertWatcher } from '../apps/server/src/alerts/chartAlertWatcher.ts';
 import { registerChartAlertRoutes } from '../apps/server/src/routes/chartAlerts.ts';
-import { clampY, hitAlert, isDragging, roundAlertPrice } from '../apps/web/src/chart/alertInteraction.ts';
+import { chartAlertPatch, clampY, hitAlert, isDragging, roundAlertPrice } from '../apps/web/src/chart/alertInteraction.ts';
 
 const base = { symbol: 'BTCUSDT', price: 100, type: 'once' as const, color: '#f59e0b', opacity: 1 };
 
@@ -110,5 +110,48 @@ describe('dời giá alert (server)', () => {
     watcher.onPriceTick('BTCUSDT', 101);
     expect(events).toHaveLength(0);
     watcher.stop();
+  });
+});
+
+describe('sửa alert', () => {
+  it('chartAlertPatch: chỉ trường đổi, ghi chú rỗng → null, không đổi → {}', () => {
+    const old = { price: 100, type: 'once' as const, color: '#f59e0b', opacity: 0.8, note: 'a' };
+    const same = { price: 100, type: 'once' as const, color: '#F59E0B', opacity: 0.8, note: ' a ' };
+    expect(chartAlertPatch(old, same)).toEqual({});
+    expect(chartAlertPatch(old, { ...same, color: '#ef4444' })).toEqual({ color: '#ef4444' });
+    expect(chartAlertPatch(old, { ...same, note: '  ' })).toEqual({ note: null });
+    expect(chartAlertPatch({ ...old, note: null }, { ...same, note: '' })).toEqual({});
+    expect(chartAlertPatch(old, { ...same, price: 101, type: 'every', opacity: 0.5 })).toEqual({ price: 101, type: 'every', opacity: 0.5 });
+  });
+
+  it('repo.update: đổi màu / type / note giữ mốc canh; đổi giá reset; TRIGGERED → null', () => {
+    const repo = new ChartAlertRepo(openDb(':memory:'));
+    const a = repo.create({ ...base, type: 'every', note: 'n' }, 500);
+    repo.markTriggered(a.id, 900, false);
+    repo.setCheckedUntil(a.id, 880);
+    const kept = repo.update(a.id, { color: '#ef4444', opacity: 0.5, type: 'once', note: '  ' }, 1000)!;
+    expect(kept).toMatchObject({ color: '#ef4444', opacity: 0.5, type: 'once', note: null, triggeredAt: 900, price: 100 });
+    expect(repo.listWatched('BTCUSDT')[0]).toMatchObject({ checkedUntil: 880 });
+    const moved = repo.update(a.id, { price: 110 }, 1000)!;
+    expect(moved).toMatchObject({ price: 110, triggeredAt: null, color: '#ef4444' });
+    expect(repo.update(a.id, {}, 1000)).toBeNull();
+    repo.markTriggered(a.id, 1100, true);
+    expect(repo.update(a.id, { color: '#3b82f6' })).toBeNull();
+  });
+
+  it('PATCH nhận màu / tần suất / ghi chú; body rỗng / trường lạ / sai → 400', async () => {
+    const repo = new ChartAlertRepo(openDb(':memory:'));
+    const app = Fastify();
+    registerChartAlertRoutes(app, repo);
+    const a = repo.create(base);
+    const patch = (payload: object) => app.inject({ method: 'PATCH', url: `/api/chart-alerts/${a.id}`, payload });
+    const ok = await patch({ color: '#10b981', type: 'every', note: 'retest' });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().alert).toMatchObject({ color: '#10b981', type: 'every', note: 'retest', price: 100 });
+    expect((await patch({ note: null })).json().alert.note).toBeNull();
+    for (const body of [{}, { symbol: 'ETHUSDT' }, { opacity: 2 }, { type: 'x' }, { color: '' }]) {
+      expect((await patch(body)).statusCode).toBe(400);
+    }
+    await app.close();
   });
 });

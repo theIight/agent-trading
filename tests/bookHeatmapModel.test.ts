@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BookHeatmap } from '@wca/shared';
 import { DEFAULT_DISPLAY, DISPLAY_RANGES, bookHeatMinQtyOf, sanitizeDisplay, withBookHeatMinQty } from '../apps/web/src/chart/displaySettings.ts';
-import { bookHeatColor, heatBands, heatScale, heatStats, intensityOf, lastClosedCol, liveAlpha, liveUsable, mergeHeatmap, pickHeatLabels, rebaseLive } from '../apps/web/src/overlays/bookHeatmapModel.ts';
+import { bookHeatColor, heatBands, heatRowRect, heatScale, heatStats, intensityOf, lastClosedCol, liveAlpha, liveUsable, mergeHeatmap, pickHeatLabels, rebaseLive } from '../apps/web/src/overlays/bookHeatmapModel.ts';
 
 const H = (cols: number[], over: Partial<BookHeatmap> = {}): BookHeatmap => ({
   symbol: 'BTCUSDT',
@@ -336,5 +336,28 @@ describe('tối ưu vẽ heatmap', () => {
     expect(makeYMap(500, 100, 0, 800, logish)).toBe(logish);
     expect(makeYMap(100, 100, 0, 800, linear)).toBe(linear); // vùng giá suy biến
     expect(makeYMap(500, 100, 0, 800, () => null)).not.toBeNull();
+  });
+
+  it('heatRowRect: cao = max(bucket px, độ dày px), căn giữa bucket', () => {
+    // Bucket cao hơn độ dày → giữ nguyên.
+    expect(heatRowRect(110, 100, 1)).toEqual({ y: 100, h: 10 });
+    expect(heatRowRect(110, 100, 6)).toEqual({ y: 100, h: 10 });
+    // Zoom xa: bucket 1px phình ra N px quanh tâm.
+    expect(heatRowRect(101, 100, 5)).toEqual({ y: 98, h: 5 });
+    // Bucket dưới 1px, độ dày 1 → tối thiểu 1px.
+    const tiny = heatRowRect(100.4, 100, 1);
+    expect(tiny.h).toBe(1);
+    expect(tiny.y).toBeCloseTo(99.7, 9);
+  });
+
+  it('bookHeatThickPx: mặc định 1px, kẹp 1–8 bước 0.5, bỏ key cũ', () => {
+    expect(DEFAULT_DISPLAY.bookHeatThickPx).toBe(1);
+    expect(sanitizeDisplay({}).bookHeatThickPx).toBe(1);
+    expect(sanitizeDisplay({ bookHeatThickPx: 0.2 }).bookHeatThickPx).toBe(1);
+    expect(sanitizeDisplay({ bookHeatThickPx: 20 }).bookHeatThickPx).toBe(8);
+    expect(sanitizeDisplay({ bookHeatThickPx: 3.3 }).bookHeatThickPx).toBe(3.5);
+    expect(sanitizeDisplay({ bookHeatThickPx: 'x' }).bookHeatThickPx).toBe(1);
+    expect(sanitizeDisplay({ bookHeatThickX: 2 }).bookHeatThickPx).toBe(1);
+    expect(DISPLAY_RANGES.bookHeatThickPx.max).toBe(8);
   });
 });

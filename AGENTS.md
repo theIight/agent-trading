@@ -4,6 +4,7 @@
 
 * **Duyệt plan trước khi code**: Feature mới / thay đổi hành vi, contract, config, flow → tạo/cập nhật `plans/<feature>.md` (Requirements/Spec, Technical Design, Implementation Steps, Tests/Acceptance, Approval Status). Gửi tóm tắt và **dừng** tới khi người dùng xác nhận rõ (`duyệt`, `approve`, `apply`). Trước đó chỉ được đọc và sửa file plan.
 * **Đổi phạm vi giữa chừng** → cập nhật plan, xin duyệt lại.
+* **Sửa bug** (đưa hành vi về đúng thiết kế/SPEC, không đổi contract): không cần plan. Sửa + test hồi quy → kiểm chứng (`npm run typecheck`, `npm run lint`, `npm test`) → **restart ngay** process pm2 bị ảnh hưởng (`pm2 restart wca-server` cho `apps/server`, `npm run build:web && pm2 restart wca-web` cho `apps/web`), xem `pm2 logs <name> --lines 30 --nostream` không lỗi, rồi mới báo xong.
 * **Đọc trước khi sửa**: [SPEC.md](SPEC.md), plan liên quan, `apps/server/src/config.ts`.
 * **Thứ tự**: contract (`packages/shared`) → pure logic + test trong `tests/` → tích hợp server/MCP/UI → kiểm chứng.
 * **Kiểm chứng trước khi kết thúc**: `npm run typecheck`, `npm run lint`, `npm test`; thay đổi UI thì chụp ảnh bằng `scripts/screenshot.ts`. Báo đúng lệnh đã chạy và kết quả; không coi bước chưa chạy là đạt.

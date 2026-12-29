@@ -99,6 +99,16 @@ const MAIN_MIGRATIONS: string[] = [
    );`,
   `CREATE INDEX IF NOT EXISTS idx_setup_history_symbol ON setup_history(symbol, status);`,
   `CREATE INDEX IF NOT EXISTS idx_setup_history_alert ON setup_history(alert_id);`,
+  // Entry tinh chỉnh theo nến đảo chiều 1m (shadow): 1 dòng / alert gốc; `data` = RefinedTrade JSON.
+  `CREATE TABLE IF NOT EXISTS refined_trades (
+     alert_id INTEGER PRIMARY KEY,
+     symbol TEXT NOT NULL,
+     status TEXT NOT NULL,
+     started_at INTEGER NOT NULL,
+     data TEXT NOT NULL,
+     updated_at INTEGER NOT NULL
+   );`,
+  `CREATE INDEX IF NOT EXISTS idx_refined_trades_status ON refined_trades(status, symbol);`,
   // Auto scan: kế hoạch theo dõi mỗi lane mỗi ngày (từ phân tích htf-scan) + trigger / điều kiện huỷ. Thời gian: unix giây.
   `CREATE TABLE IF NOT EXISTS auto_plans (
      id INTEGER PRIMARY KEY AUTOINCREMENT,

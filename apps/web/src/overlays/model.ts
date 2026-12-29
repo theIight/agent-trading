@@ -50,8 +50,6 @@ export const COLORS = {
   ofPoc: 'rgba(171,71,188,0.3)',
   ofPocText: 'rgba(186,104,200,0.85)',
   /** Tường bị rút (lệnh ảo): nét chấm rất mờ. */
-  ofAskPulled: 'rgba(239,83,80,0.35)',
-  ofBidPulled: 'rgba(38,166,154,0.35)',
   phaseFills: ['rgba(255,193,7,0.06)', 'rgba(156,39,176,0.06)', 'rgba(0,188,212,0.06)', 'rgba(76,175,80,0.06)', 'rgba(255,87,34,0.06)'],
 };
 
@@ -136,7 +134,7 @@ export interface OrderflowLineItem {
   /** Dấu × ở cuối đoạn (tường bị quét). */
   endMark?: boolean;
   /** Loại vạch để renderer tô màu theo cài đặt (`orderflowStyle.ts`); thiếu = giữ `color`/`width` như model. */
-  kind?: 'wall' | 'pulled' | 'poc';
+  kind?: 'wall' | 'poc';
   side?: 'BID' | 'ASK';
   /** Khối lượng so với tường lớn nhất đang vẽ (0–1), dùng cho thang màu heatmap. */
   ratio?: number;
@@ -620,7 +618,8 @@ export function buildOrderflowLines(levels: OrderflowLevels): OrderflowLineItem[
 
 /**
  * Lịch sử tường (Binance) thành các đoạn: tường còn tồn tại (≥ 40% tường lớn nhất đang tồn tại, ≤ 3 mỗi phía) kéo tới mép phải;
- * tường bị quét (đỉnh ≥ 40% tường lớn nhất, ≤ 6 gần nhất) dừng ở lúc bị quét + dấu ×; tường bị rút: nét chấm mờ, không nhãn.
+ * tường bị quét (đỉnh ≥ 40% tường lớn nhất, ≤ 6 gần nhất) dừng ở lúc bị quét + dấu ×; tường bị rút: dừng ở lúc biến mất, không ×.
+ * Mọi đoạn tường vẽ cùng kiểu dải màu (heatmap / theo phía) như tường còn tồn tại.
  * Độ dày theo khối lượng đỉnh so với tường lớn nhất được vẽ.
  * Có `refPrice` → chỉ xét tường trong ±OF_WALL_RANGE_PCT % quanh giá đó (cả khi tính tường lớn nhất).
  */
@@ -647,7 +646,7 @@ export function buildWallSegmentLines(segments: readonly WallSegment[], refPrice
       .slice(0, OF_MAX_ENDED_SEGMENTS);
   const consumed = ended('consumed');
   const pulled = ended('pulled');
-  const maxDrawn = Math.max(0, ...[...active, ...consumed].map(s => s.peakSize));
+  const maxDrawn = Math.max(0, ...[...active, ...consumed, ...pulled].map(s => s.peakSize));
   const width = (size: number) => Math.round((OF_MIN_WIDTH + (OF_MAX_WIDTH - OF_MIN_WIDTH) * (maxDrawn ? size / maxDrawn : 0)) * 10) / 10;
   const solid = (s: WallSegment): OrderflowLineItem => ({
     price: s.price!,
@@ -663,20 +662,5 @@ export function buildWallSegmentLines(segments: readonly WallSegment[], refPrice
     side: s.side,
     ratio: maxDrawn ? Math.round((s.peakSize / maxDrawn) * 1000) / 1000 : 1,
   });
-  return [
-    ...active.map(solid),
-    ...consumed.map(solid),
-    ...pulled.map(s => ({
-      price: s.price!,
-      color: s.side === 'ASK' ? COLORS.ofAskPulled : COLORS.ofBidPulled,
-      textColor: 'transparent',
-      label: '',
-      width: 1,
-      dashed: true,
-      t1: s.start,
-      t2: s.end,
-      kind: 'pulled' as const,
-      side: s.side,
-    })),
-  ];
+  return [...active.map(solid), ...consumed.map(solid), ...pulled.map(solid)];
 }

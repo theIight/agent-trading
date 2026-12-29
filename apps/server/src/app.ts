@@ -46,6 +46,7 @@ import { CollectorPriceFeed } from './alerts/priceFeed.ts';
 import { ChartAlertRepo } from './alerts/chartAlertRepo.ts';
 import { ChartAlertWatcher } from './alerts/chartAlertWatcher.ts';
 import { SetupHistoryRepo } from './alerts/setupHistoryRepo.ts';
+import { RefinedTradeRepo } from './alerts/refinedTradeRepo.ts';
 import { registerChartAlertRoutes } from './routes/chartAlerts.ts';
 import { registerSetupRoutes } from './routes/setups.ts';
 import { registerAutoscanRoutes } from './routes/autoscan.ts';
@@ -276,11 +277,31 @@ export async function buildApp(deps: AppDeps = {}) {
   // Alert chạm vùng entry (crypto): chạy cả khi không có Telegram (web vẫn thấy trạng thái).
   const alertRepo = new AlertRepo(db);
   const setupHistoryRepo = new SetupHistoryRepo(db);
+  const refinedTradeRepo = new RefinedTradeRepo(db);
   const watcher =
     cfg.priceAlerts && deps.priceAlerts !== false
       ? new AlertWatcher({
           repo: alertRepo,
           historyRepo: setupHistoryRepo,
+          refined: cfg.refinedEntry
+            ? {
+                repo: refinedTradeRepo,
+                notify: cfg.refinedNotify,
+                options: {
+                  maxWaitH: cfg.refinedMaxWaitH,
+                  slBufferPct: cfg.refinedSlBufferPct,
+                  minSlPct: cfg.refinedMinSlPct,
+                  minRr: cfg.refinedMinRr,
+                  targetR: cfg.refinedTargetR,
+                  targetWeight: cfg.refinedTargetWeight,
+                  midR: cfg.refinedMidR,
+                  midWeight: cfg.refinedMidWeight,
+                  runWindowH: cfg.refinedRunWindowH,
+                  feePct: cfg.setupFeePct,
+                  ...(cfg.refinedRiskUsd ? { riskUsd: cfg.refinedRiskUsd } : {}),
+                },
+              }
+            : undefined,
           klines,
           isCrypto: symbol => router.sourceOf(symbol) === 'binance-futures',
           getRecord: id => repo.get(id),
@@ -328,7 +349,7 @@ export async function buildApp(deps: AppDeps = {}) {
   });
   const stopChartAlertWatcher = chartAlertWatcher.start();
   registerChartAlertRoutes(app, chartAlertRepo, chartAlertWatcher);
-  registerSetupRoutes(app, setupHistoryRepo);
+  registerSetupRoutes(app, setupHistoryRepo, refinedTradeRepo);
 
   registerAnalysisRoutes(app, service, repo, internalToken, {
     byAnalysis: id => alertRepo.byAnalysis(id),

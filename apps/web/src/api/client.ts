@@ -1,4 +1,4 @@
-import type { AnalysisRecord, PriceAlert, ChartAlert, BookHeatmap, BookmapUiConfig, InstrumentInfo, KlinesResponse, LiveLiquidations, VolumeAggResponse, OrderflowLevel, ProgressEvent, RunnerId, RunnerInfo, Timeframe, WallSegment, SetupHistoryRecord, SetupPerformanceSummary } from '@wca/shared';
+import type { AnalysisRecord, PriceAlert, ChartAlert, ChartAlertPatch, BookHeatmap, BookmapUiConfig, InstrumentInfo, KlinesResponse, LiveLiquidations, VolumeAggResponse, OrderflowLevel, ProgressEvent, RunnerId, RunnerInfo, Timeframe, WallSegment, SetupHistoryRecord, SetupPerformanceSummary, RefinedTrade, RefinedPerformanceSummary } from '@wca/shared';
 
 export interface ServerConfig {
   defaultSymbol: string;
@@ -178,13 +178,17 @@ export async function createChartAlert(data: {
   return res.alert;
 }
 
-export async function updateChartAlertPrice(id: string, price: number): Promise<ChartAlert> {
+export async function updateChartAlert(id: string, patch: ChartAlertPatch): Promise<ChartAlert> {
   const res = await request<{ alert: ChartAlert }>(`/api/chart-alerts/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ price }),
+    body: JSON.stringify(patch),
   });
   return res.alert;
+}
+
+export function updateChartAlertPrice(id: string, price: number): Promise<ChartAlert> {
+  return updateChartAlert(id, { price });
 }
 
 export async function deleteChartAlert(id: string): Promise<void> {
@@ -208,6 +212,13 @@ export async function fetchSetupHistory(params: { symbol?: string; status?: stri
 export async function fetchSetupPerformance(symbol?: string): Promise<SetupPerformanceSummary> {
   const res = await request<{ summary: SetupPerformanceSummary }>(`/api/setups/performance${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ''}`);
   return res.summary;
+}
+
+/** Entry tinh chỉnh (shadow): lệnh gần nhất + tóm tắt. */
+export async function fetchRefinedTrades(symbol?: string, limit = 100): Promise<{ trades: RefinedTrade[]; summary: RefinedPerformanceSummary }> {
+  const q = new URLSearchParams({ limit: String(limit) });
+  if (symbol) q.set('symbol', symbol);
+  return request<{ trades: RefinedTrade[]; summary: RefinedPerformanceSummary }>(`/api/setups/refined?${q.toString()}`);
 }
 
 

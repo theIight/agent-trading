@@ -66,9 +66,11 @@ describe('wallStyle', () => {
     expect(wallStyle(wall('ASK', 1, 6), { ofColorMode: 'side', ofWidthX: 1, ofOpacity: 0.5 }).fill).toBe('rgba(239,83,80,0.15)');
   });
 
-  it('tường bị rút xám ở chế độ bookmap; POC giữ nguyên', () => {
-    const [pulled] = buildWallSegmentLines([{ side: 'BID', sourcePrice: 120, price: 100, start: 1, end: 9, peakSize: 50, status: 'pulled' }]);
-    expect(wallStyle(pulled!, s)).toMatchObject({ fill: 'rgba(180,180,180,0.4)', width: 1, label: '' });
+  it('tường bị rút / bị quét cùng kiểu heatmap như tường live; POC giữ nguyên', () => {
+    const seg = (status: 'active' | 'consumed' | 'pulled') => ({ side: 'BID' as const, sourcePrice: 120, price: 100, start: 1, end: status === 'active' ? null : 9, peakSize: 50, status });
+    const live = wallStyle(buildWallSegmentLines([seg('active')])[0]!, s);
+    expect(wallStyle(buildWallSegmentLines([seg('pulled')])[0]!, s)).toEqual(live);
+    expect(wallStyle(buildWallSegmentLines([seg('consumed')])[0]!, s)).toEqual(live);
     const poc: OrderflowLineItem = { price: 1, color: 'p', textColor: 'pt', label: 'POC', width: 1, dashed: true, kind: 'poc' };
     expect(wallStyle(poc, s)).toEqual({ fill: 'p', text: 'pt', width: 1, label: 'POC' });
   });

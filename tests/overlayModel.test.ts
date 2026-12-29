@@ -355,7 +355,7 @@ describe('layer Order flow (Bookmap)', () => {
     expect(buildWallSegmentLines(segs, Number.NaN).map(l => l.price)).toEqual([59970]);
   });
 
-  it('lịch sử tường: còn tồn tại kéo tới mép phải, bị quét dừng + ×, bị rút nét chấm mờ không nhãn', () => {
+  it('lịch sử tường: còn tồn tại kéo tới mép phải, bị quét dừng + ×, bị rút dừng không × — cùng kiểu dải', () => {
     const seg = (side: 'BID' | 'ASK', price: number, peakSize: number, status: 'active' | 'consumed' | 'pulled', start: number, end: number | null) =>
       ({ side, sourcePrice: price + 20, price, start, end, peakSize, status });
     const lines = buildWallSegmentLines([
@@ -368,7 +368,7 @@ describe('layer Order flow (Bookmap)', () => {
     expect(lines.map(l => [l.price, l.label, l.width, l.dashed, l.t1, l.t2, l.endMark ?? false])).toEqual([
       [72980, '60', 6, false, 100, null, false],
       [74000, '30', 3.5, false, 200, 900, true],
-      [73100, '', 1, true, 300, 700, false],
+      [73100, '45', 4.8, false, 300, 700, false],
     ]);
     // Nến close 73500 → tường 72980 nằm trong ±3%.
     const near = candles.map(c => ({ ...c, open: 73500, high: 73600, low: 73400, close: 73500 }));

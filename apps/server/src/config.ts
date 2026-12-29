@@ -229,6 +229,32 @@ export const config = {
   priceAlerts: process.env.PRICE_ALERTS !== '0',
   /** Hạn alert khi setup không có `validUntil` (giờ). */
   priceAlertMaxAgeH: Math.max(1, int('PRICE_ALERT_MAX_AGE_H', 72)),
+  /** Entry tinh chỉnh theo nến đảo chiều 1m (shadow, A70 @2R) sau khi alert khớp vùng entry; `0` = tắt. */
+  refinedEntry: process.env.REFINED_ENTRY !== '0',
+  /** Chờ tín hiệu tối đa (giờ). */
+  refinedMaxWaitH: Math.max(0.1, num('REFINED_MAX_WAIT_H', 6)),
+  /** Buffer SL ngoài đáy/đỉnh nến tín hiệu (%). */
+  refinedSlBufferPct: Math.max(0, num('REFINED_SL_BUFFER_PCT', 0.02)),
+  /** Khoảng cách SL tối thiểu (%); 0 = tắt. */
+  refinedMinSlPct: Math.max(0, num('REFINED_MIN_SL_PCT', 0)),
+  /** R:R tối thiểu tới TP1 gốc theo SL mới. */
+  refinedMinRr: Math.max(0, num('REFINED_MIN_RR', 1)),
+  /** Mục tiêu phần chốt đầu (R). */
+  refinedTargetR: Math.max(0.1, num('REFINED_TARGET_R', 2)),
+  /** Tỉ trọng chốt tại mục tiêu (0–1); phần còn lại chốt ở nấc giữa rồi chạy tới TP cuối. */
+  refinedTargetWeight: Math.min(1, Math.max(0, num('REFINED_TARGET_WEIGHT', 0.7))),
+  /** Nấc chốt giữa (R); phải lớn hơn REFINED_TARGET_R, nếu không thì bỏ nấc này. */
+  refinedMidR: Math.max(0.1, num('REFINED_MID_R', 5)),
+  /** Tỉ trọng chốt tại nấc giữa, tính trên toàn lệnh (tối đa 1 − REFINED_TARGET_WEIGHT); 0 = tắt. */
+  refinedMidWeight: Math.min(1, Math.max(0, num('REFINED_MID_WEIGHT', 0.15))),
+  /** Giữ lệnh tối đa (giờ). */
+  refinedRunWindowH: Math.max(1, num('REFINED_RUN_WINDOW_H', 72)),
+  /** Rủi ro mỗi lệnh (USD) để gợi ý khối lượng; trống = không gợi ý. */
+  refinedRiskUsd: num('REFINED_RISK_USD', 0) > 0 ? num('REFINED_RISK_USD', 0) : undefined,
+  /** Gửi Telegram khi vào / chạm mục tiêu / đóng lệnh tinh chỉnh; `0` = chỉ lưu. */
+  refinedNotify: process.env.REFINED_NOTIFY !== '0',
+  /** Phí mở + đóng một vị thế (%), trừ vào R lệnh tinh chỉnh. */
+  setupFeePct: Math.max(0, num('SETUP_FEE_PCT', 0.02)),
   /** `1` (mặc định) = mỗi runner một hàng đợi, runner khác nhau chạy song song; `0` = 1 phân tích/lần cho mọi runner. */
   agentParallelRunners: process.env.AGENT_PARALLEL_RUNNERS !== '0',
   /** Auto scan: quét khung lớn theo lịch + phân tích khung nhỏ khi trigger kích hoạt. `1` = bật. */
