@@ -12,6 +12,14 @@ export interface HeatColumn {
   data: number[];
 }
 
+/** Cột kèm số mẫu, để gộp tiếp thành cột dài hơn. */
+export interface BaseHeatColumn extends HeatColumn {
+  n: number;
+}
+
+/** Độ dài cột gộp sẵn trong DB (giây). */
+export const HEAT_BASE_SEC = 300;
+
 export interface BuildHeatmapOptions {
   colSec: number;
   bucket: number;
@@ -23,8 +31,15 @@ export interface BuildHeatmapOptions {
 
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
 
-/** Mở cột chứa `t`. */
-export const colStart = (t: number, colSec: number) => Math.floor(t / colSec) * colSec;
+const WEEK_SEC = 604_800;
+/** Thứ Hai đầu tiên sau epoch (1970-01-05): nến tuần mở thứ Hai, epoch là thứ Năm. */
+const MONDAY_SEC = 345_600;
+
+/** Mở cột chứa `t` (cột tuần mở thứ Hai UTC như nến sàn). */
+export const colStart = (t: number, colSec: number) => {
+  const off = colSec === WEEK_SEC ? MONDAY_SEC : 0;
+  return Math.floor((t - off) / colSec) * colSec + off;
+};
 
 /**
  * Gom `samples` (tăng dần theo t) thành cột: trung bình qty (bid + ask cộng chung) theo số mẫu trong cột;
@@ -32,22 +47,18 @@ export const colStart = (t: number, colSec: number) => Math.floor(t / colSec) * 
  * `shift` = basis tại cuối cột (cột đang chạy: tại thời điểm mẫu cuối).
  */
 export function buildHeatColumns(samples: readonly BookSample[], o: BuildHeatmapOptions): HeatColumn[] {
+  return buildBaseColumns(samples, o).map(({ t, shift, data }) => ({ t, shift, data }));
+}
+
+/** Như `buildHeatColumns`, kèm số mẫu `n` của cột. */
+export function buildBaseColumns(samples: readonly BookSample[], o: BuildHeatmapOptions): BaseHeatColumn[] {
   const { colSec, bucket, basisAt, minFrac = 0.001 } = o;
   if (!(colSec > 0) || !(bucket > 0)) return [];
-  const out: HeatColumn[] = [];
+  const out: BaseHeatColumn[] = [];
   let cur: { t: number; n: number; lastT: number; sum: Map<number, number> } | null = null;
   const flush = () => {
     if (!cur || !cur.n) return;
-    let max = 0;
-    for (const q of cur.sum.values()) max = Math.max(max, q);
-    const min = max * minFrac;
-    const cells = [...cur.sum.entries()].filter(([, q]) => q > 0 && q >= min).sort((a, b) => a[0] - b[0]);
-    const data: number[] = [];
-    for (const [ix, q] of cells) {
-      const avg = r3(q / cur.n);
-      if (avg > 0) data.push(ix, avg);
-    }
-    out.push({ t: cur.t, shift: cleanPrice(basisAt(Math.min(cur.t + colSec, cur.lastT))), data });
+    out.push({ t: cur.t, n: cur.n, shift: cleanPrice(basisAt(Math.min(cur.t + colSec, cur.lastT))), data: averageCells(cur.sum, cur.n, minFrac) });
   };
   for (const s of samples) {
     const t = colStart(s.t, colSec);
@@ -65,6 +76,39 @@ export function buildHeatColumns(samples: readonly BookSample[], o: BuildHeatmap
     }
   }
   flush();
+  return out;
+}
+
+/** Tổng qty theo bucket → phẳng [ix, trung bình, …], ix tăng dần, bỏ ô < `minFrac` × ô lớn nhất. */
+function averageCells(sum: ReadonlyMap<number, number>, n: number, minFrac: number): number[] {
+  let max = 0;
+  for (const q of sum.values()) max = Math.max(max, q);
+  const min = max * minFrac;
+  const data: number[] = [];
+  for (const [ix, q] of [...sum.entries()].filter(([, v]) => v > 0 && v >= min).sort((a, b) => a[0] - b[0])) {
+    const avg = r3(q / n);
+    if (avg > 0) data.push(ix, avg);
+  }
+  return data;
+}
+
+/** Gộp cột ngắn (tăng dần theo t) thành cột `colSec`: trung bình có trọng số theo số mẫu; `shift` = của cột ngắn cuối. */
+export function mergeHeatCols(base: readonly BaseHeatColumn[], colSec: number, minFrac = 0.001): HeatColumn[] {
+  if (!(colSec > 0)) return [];
+  const out: HeatColumn[] = [];
+  for (let i = 0; i < base.length; ) {
+    const t = colStart(base[i]!.t, colSec);
+    const sum = new Map<number, number>();
+    let n = 0;
+    let shift = 0;
+    for (; i < base.length && colStart(base[i]!.t, colSec) === t; i++) {
+      const c = base[i]!;
+      n += c.n;
+      shift = c.shift;
+      for (let k = 0; k < c.data.length; k += 2) sum.set(c.data[k]!, (sum.get(c.data[k]!) ?? 0) + c.data[k + 1]! * c.n);
+    }
+    if (n > 0) out.push({ t, shift, data: averageCells(sum, n, minFrac) });
+  }
   return out;
 }
 

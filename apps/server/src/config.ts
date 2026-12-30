@@ -175,7 +175,12 @@ export const config = {
    *  8 top coin mặc định ±3%: sổ futures 1000 mức của altcoin phủ ±10–30% → ~17 KB/mẫu (~150 MB/24h/mã) nếu không giới hạn. */
   orderflowSampleRangePct: num('ORDERFLOW_SAMPLE_RANGE_PCT', 0),
   orderflowSampleRangePctBySymbol: symbolNums('ORDERFLOW_SAMPLE_RANGE_PCT_', ofCoin(() => 3)),
-  orderflowRetainH: int('ORDERFLOW_RETAIN_H', 72),
+  /** Giờ giữ mẫu sổ lệnh / lệnh lớn của symbol không có heatmap; tối thiểu 24 (cửa sổ lịch sử tường). */
+  orderflowRetainH: Math.max(24, int('ORDERFLOW_RETAIN_H', 24)),
+  /** Symbol có heatmap sổ lệnh (phải nằm trong `ORDERFLOW_BINANCE_SYMBOLS`). Rỗng = tắt. */
+  orderflowHeatmapSymbols: (process.env.ORDERFLOW_HEATMAP_SYMBOLS ?? 'BTCUSDT').split(',').map(s => s.trim().toUpperCase()).filter(Boolean),
+  /** Giờ giữ mẫu sổ lệnh + cột heatmap của symbol có heatmap (30 ngày), tối thiểu 24. */
+  orderflowHeatmapRetainH: Math.max(24, int('ORDERFLOW_HEATMAP_RETAIN_H', 720)),
   orderflowResyncMin: int('ORDERFLOW_RESYNC_MIN', 30),
   /** Giá còn cách mép vùng phủ snapshot < N% độ rộng phía đó → snapshot lại sớm (0 = tắt). */
   orderflowEdgeResyncPct: int('ORDERFLOW_EDGE_RESYNC_PCT', 35),

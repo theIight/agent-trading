@@ -5,7 +5,8 @@ import {
   BOOK_HEATMAP_MAX_COLS,
   cleanPrice,
   roundPrice, type BookHeatmap, type WallSegment } from '@wca/shared';
-import { buildHeatColumns, buildLiveCells, colStart, type HeatColumn } from './bookHeatmap.ts';
+import { buildBaseColumns, buildHeatColumns, buildLiveCells, colStart, HEAT_BASE_SEC, mergeHeatCols, type HeatColumn } from './bookHeatmap.ts';
+import type { HeatColumnStore } from './heatStore.ts';
 import { basisByMinute, buildSnapshot, medianBasis, WallTracker, type BinanceOrderflowSnapshot, type SpotCandle } from './calc.ts';
 import type { BookSample } from './localBook.ts';
 import type { BookMarket } from './localBook.ts';
@@ -72,6 +73,10 @@ export interface BinanceOrderflowOptions {
   offsets?: Record<string, number>;
   /** Nến 1m của chart ĐÃ ĐÓNG ~24h, để tính basis; không có → dùng offset dự phòng. */
   chartCandles?: (symbol: string) => Promise<readonly { time: number; close: number }[]>;
+  /** Symbol có heatmap sổ lệnh; thiếu = mọi symbol. */
+  heatmapSymbols?: string[];
+  /** Cột heatmap 5 phút lưu DB (khung ≥ 5 phút xem được lịch sử dài); thiếu → mọi khung dựng từ mẫu thô 24h. */
+  heatStore?: HeatColumnStore;
   fetchImpl?: typeof fetch;
   now?: () => number;
 }
@@ -112,6 +117,8 @@ export interface LiveOrderflowSnapshot extends BinanceOrderflowSnapshot {
   wallSegments: WallSegment[];
 }
 
+const yieldLoop = () => new Promise<void>(resolve => setImmediate(resolve));
+
 export class BinanceOrderflow {
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => number;
@@ -124,6 +131,8 @@ export class BinanceOrderflow {
   private readonly chartCache = new Map<string, { minute: number; candles: readonly { time: number; close: number }[] }>();
   /** Cột heatmap sổ lệnh đã đóng (và đã qua 1 phút để basis ổn định) theo `symbol:colSec`. */
   private readonly heatCache = new Map<string, HeatColumn[]>();
+  /** Lượt ghi cột heatmap 5 phút đang chạy theo symbol. */
+  private readonly heatPersist = new Map<string, Promise<void>>();
   /** Trạng thái lịch sử tường theo symbol (tính tăng dần). */
   readonly wallTrackers = new Map<string, WallTracker>();
   /** Số request klines đã gọi (để test cache). */
@@ -140,6 +149,11 @@ export class BinanceOrderflow {
 
   has(symbol: string): boolean {
     return symbol in this.opts.collectors;
+  }
+
+  get heatmapSymbols(): string[] {
+    const list = this.opts.heatmapSymbols;
+    return list ? this.symbols.filter(s => list.includes(s)) : this.symbols;
   }
 
   status(symbol: string): CollectorStatus | null {
@@ -254,8 +268,64 @@ export class BinanceOrderflow {
     return tracker.segments(now - WALL_HISTORY_H * 3600);
   }
 
+  /** Ghi các cột heatmap 5 phút đã đóng còn thiếu vào DB (lần đầu: dựng lại từ mọi mẫu thô còn giữ). Gọi chồng → chờ lượt đang chạy. */
+  persistHeatCols(symbol: string): Promise<void> {
+    const running = this.heatPersist.get(symbol);
+    if (running) return running;
+    const p = this.doPersistHeatCols(symbol).finally(() => this.heatPersist.delete(symbol));
+    this.heatPersist.set(symbol, p);
+    return p;
+  }
+
+  private async doPersistHeatCols(symbol: string): Promise<void> {
+    const store = this.opts.heatStore;
+    const src = this.opts.collectors[symbol];
+    if (!store || !src || !this.heatmapSymbols.includes(symbol)) return;
+    const now = this.now();
+    // Cột đóng + 60s: nến 1m cuối của cột đã có → basis ổn định.
+    const end = colStart(now - 60, HEAT_BASE_SEC);
+    const last = store.lastT(symbol);
+    const oldest = now - store.retainH * 3600;
+    let from = last !== null ? Math.max(last + HEAT_BASE_SEC, colStart(oldest, HEAT_BASE_SEC)) : colStart(Math.max(src.status().since ?? end, oldest), HEAT_BASE_SEC);
+    if (from >= end) return;
+    const basis = await this.basisFn(symbol, now);
+    // Chưa tính được basis (mất mạng lúc khởi động): không ghi cố định offset dự phòng, để lượt sau.
+    if (basis.fallback && this.opts.chartCandles) return;
+    const bucket = this.opts.buckets[symbol] ?? 10;
+    while (from < end) {
+      const to = Math.min(from + 3600, end);
+      const cols = buildBaseColumns(src.rawSamples(from, to - 1), { colSec: HEAT_BASE_SEC, bucket, basisAt: t => basis.at(t) });
+      if (cols.length) store.insert(symbol, cols);
+      from = to;
+      // Dựng lại nhiều ngày: nhường event loop giữa các giờ.
+      if (from < end) await yieldLoop();
+    }
+    store.prune(symbol, now);
+  }
+
+  /** Cột `colSec` (bội số 5 phút) từ `from` tới `now`: cột 5 phút trong DB + phần chưa ghi dựng từ mẫu thô. */
+  private async heatColsFromStore(store: HeatColumnStore, symbol: string, colSec: number, from: number, now: number, basisAt: (t: number) => number) {
+    await this.persistHeatCols(symbol).catch((err: Error) => this.opts.log?.(`[orderflow] ${symbol}: ghi cột heatmap lỗi: ${err.message}`));
+    const last = store.lastT(symbol);
+    const savedTo = last === null ? Number.NEGATIVE_INFINITY : last + HEAT_BASE_SEC;
+    const tailFrom = Math.max(from, savedTo);
+    const tail = buildBaseColumns(
+      this.historySamples(symbol, now).filter(s => s.t >= tailFrom && s.t <= now),
+      { colSec: HEAT_BASE_SEC, bucket: this.opts.buckets[symbol] ?? 10, basisAt },
+    );
+    const cols: HeatColumn[] = [];
+    // Mỗi lượt ≤ 1 ngày (tròn cột) rồi nhường event loop.
+    const step = Math.max(colSec, Math.floor(86_400 / colSec) * colSec);
+    for (let a = from; a <= now; a += step) {
+      const b = a + step;
+      cols.push(...mergeHeatCols([...store.read(symbol, a, Math.min(b, savedTo)), ...tail.filter(c => c.t >= a && c.t < b)], colSec));
+      if (b <= now) await yieldLoop();
+    }
+    return { cols, savedTo };
+  }
+
   /**
-   * Heatmap sổ lệnh 24h theo cột `colSec` (≥ 60). `after` = mở cột ĐÃ ĐÓNG cuối cùng client có → chỉ trả cột sau đó.
+   * Heatmap sổ lệnh theo cột `colSec` (≥ 60): khung bội số 5 phút xem tối đa `BOOK_HEATMAP_HOURS` (DB), khung nhỏ hơn tối đa 24h (mẫu thô). `after` = mở cột ĐÃ ĐÓNG cuối cùng client có → chỉ trả cột sau đó.
    * Cột đã đóng (cộng 1 phút cho basis ổn định) được cache, mỗi lần chỉ tính cột mới + cột đang chạy.
    */
   async bookHeatmap(symbol: string, colSecIn: number, after?: number): Promise<BookHeatmap> {
@@ -264,15 +334,20 @@ export class BinanceOrderflow {
     const now = this.now();
     const colSec = Math.max(60, Math.floor(colSecIn));
     const bucket = this.opts.buckets[symbol] ?? 10;
-    const from = colStart(Math.max(now - BOOK_HEATMAP_HOURS * 3600, now - (BOOK_HEATMAP_MAX_COLS - 1) * colSec), colSec);
+    const store = colSec % HEAT_BASE_SEC === 0 ? this.opts.heatStore : undefined;
+    const hours = store ? BOOK_HEATMAP_HOURS : WALL_HISTORY_H;
+    const from = colStart(Math.max(now - hours * 3600, now - (BOOK_HEATMAP_MAX_COLS - 1) * colSec), colSec);
     const basis = await this.basisFn(symbol, now);
     const key = `${symbol}:${colSec}`;
     const cached = (this.heatCache.get(key) ?? []).filter(c => c.t >= from);
     const freshFrom = cached.length ? cached.at(-1)!.t + colSec : from;
-    const history = this.historySamples(symbol, now, BOOK_HEATMAP_HOURS);
-    const samples = history.filter(s => s.t >= freshFrom && s.t <= now);
-    const fresh = buildHeatColumns(samples, { colSec, bucket, basisAt: t => basis.at(t) });
-    const stable = (c: HeatColumn) => c.t + colSec + 60 <= now;
+    const history = this.historySamples(symbol, now);
+    const basisAt = (t: number) => basis.at(t);
+    const { cols: fresh, savedTo } = store
+      ? await this.heatColsFromStore(store, symbol, colSec, freshFrom, now, basisAt)
+      : { cols: buildHeatColumns(history.filter(s => s.t >= freshFrom && s.t <= now), { colSec, bucket, basisAt }), savedTo: Number.POSITIVE_INFINITY };
+    // Khung đọc từ DB: chỉ cache cột đã ghi đủ (chưa ghi được thì lần sau dựng lại).
+    const stable = (c: HeatColumn) => c.t + colSec + 60 <= now && c.t + colSec <= savedTo;
     const closedFresh = fresh.filter(stable);
     const cols = [...cached, ...closedFresh];
     this.heatCache.set(key, cols);

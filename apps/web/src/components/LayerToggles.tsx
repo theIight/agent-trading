@@ -12,6 +12,7 @@ export function LayerToggles() {
   const live = useOrderflowStore(s => s.data);
   const { data: liq, showBubbles, showHeatmap, toggleBubbles, toggleHeatmap } = useLiquidationStore();
   const symbol = useAppStore(s => s.symbol);
+  const bookHeatSupported = useAnalysisStore(s => s.bookHeatmapSymbols.includes(symbol));
   const volAggSupported = useAnalysisStore(s => s.volumeAggSymbols.includes(symbol));
   const { source: volSource, setSource: setVolSource } = useVolumeAggStore();
   const { show: showBookHeat, toggle: toggleBookHeat } = useBookHeatmapStore();
@@ -26,8 +27,8 @@ export function LayerToggles() {
           {LAYER_LABELS[k]}
         </label>
       ))}
-      {live && (
-        <label title="Khối lượng lệnh chờ trung bình theo bucket giá × nến (Binance, 24 giờ gần nhất). Sáng = thanh khoản dày. Vàng: sổ lệnh futures chỉ phủ dải hẹp quanh giá">
+      {live && bookHeatSupported && (
+        <label title="Khối lượng lệnh chờ trung bình theo bucket giá × nến (Binance). Sáng = thanh khoản dày. Lịch sử tối đa 30 ngày ở khung ≥ 1h, khung nhỏ ngắn hơn (720 nến)">
           <input type="checkbox" checked={showBookHeat} onChange={toggleBookHeat} />
           Heatmap sổ lệnh
         </label>

@@ -6,8 +6,8 @@ import { ChartAlertWatcher } from '../apps/server/src/alerts/chartAlertWatcher.t
 import { config } from '../apps/server/src/config.ts';
 
 describe('orderflowRetainH config', () => {
-  it('mặc định là 72 giờ', () => {
-    expect(config.orderflowRetainH).toBe(72);
+  it('mặc định là 24 giờ (symbol không có heatmap)', () => {
+    expect(config.orderflowRetainH).toBe(24);
   });
 });
 

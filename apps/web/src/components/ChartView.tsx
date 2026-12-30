@@ -78,6 +78,7 @@ export function ChartView({ onStatus, onReady, snapshot = false }: Props) {
   const volAggFrom = volAggOn && volAgg && volAgg.symbol === symbol && volAgg.tf === tf ? aggCoverageFrom(bars.count, volAgg.bars) : null;
   const { data: liveOf, error: liveOfError, watch: watchOrderflow } = useOrderflowStore();
   const liveOfSymbol = orderflowSymbols.includes(symbol) ? symbol : null;
+  const bookHeatSymbol = useAnalysisStore(s => s.bookHeatmapSymbols.includes(symbol)) ? symbol : null;
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -193,8 +194,8 @@ export function ChartView({ onStatus, onReady, snapshot = false }: Props) {
 
   // Heatmap sổ lệnh: theo symbol có order flow + khung đang xem (chỉ poll khi bật).
   useEffect(() => {
-    watchBookHeat(liveOfSymbol, tf);
-  }, [liveOfSymbol, tf, watchBookHeat]);
+    watchBookHeat(bookHeatSymbol, tf);
+  }, [bookHeatSymbol, tf, watchBookHeat]);
 
   useEffect(() => () => watchBookHeat(null, '1m'), [watchBookHeat]);
 
@@ -300,7 +301,7 @@ export function ChartView({ onStatus, onReady, snapshot = false }: Props) {
               : `lịch sử ${Math.round(liveOf!.historyMin)} phút (cần ≥ 30 phút để tin tường)`}
         </div>
       )}
-      {liveOfSymbol && showBookHeat && bookHeatError && (
+      {bookHeatSymbol && showBookHeat && bookHeatError && (
         <div className="of-chart-status bookheat-chart-status down">Heatmap sổ lệnh: lỗi tải ({bookHeatError})</div>
       )}
       {liqSymbol && (showBubbles || showHeatmap) && (liqError || (liq && liq.notes.length > 0)) && (

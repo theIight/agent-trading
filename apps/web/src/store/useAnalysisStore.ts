@@ -75,6 +75,8 @@ interface AnalysisState {
   useBookmap: boolean;
   /** Symbol có order flow Binance (server tự tính). */
   orderflowSymbols: string[];
+  /** Symbol có heatmap sổ lệnh. */
+  bookHeatmapSymbols: string[];
   /** Symbol bật thanh lý (bong bóng + heatmap). */
   liquidationSymbols: string[];
   /** Symbol bật volume gộp nhiều sàn. */
@@ -128,6 +130,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
   bookmapConfig: null,
   useBookmap: load<boolean>(USE_BOOKMAP_KEY, false),
   orderflowSymbols: [],
+  bookHeatmapSymbols: [],
   liquidationSymbols: [],
   volumeAggSymbols: [],
   useOrderflow: load<boolean>(USE_ORDERFLOW_KEY, true),
@@ -164,7 +167,7 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
   loadConfig: async () => {
     try {
       const cfg = await fetchConfig();
-      set({ bookmapConfig: cfg.bookmap ?? null, orderflowSymbols: cfg.orderflow?.binanceSymbols ?? [], liquidationSymbols: cfg.liquidation?.symbols ?? [], volumeAggSymbols: cfg.volumeAgg?.symbols ?? [] });
+      set({ bookmapConfig: cfg.bookmap ?? null, orderflowSymbols: cfg.orderflow?.binanceSymbols ?? [], bookHeatmapSymbols: cfg.orderflow?.heatmapSymbols ?? [], liquidationSymbols: cfg.liquidation?.symbols ?? [], volumeAggSymbols: cfg.volumeAgg?.symbols ?? [] });
     } catch {
       /* server chưa chạy */
     }

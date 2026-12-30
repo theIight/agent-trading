@@ -7,7 +7,7 @@ export interface ServerConfig {
   defaultContextTfs: Timeframe[];
   agentMaxTfs: number;
   bookmap?: BookmapUiConfig;
-  orderflow?: { binanceSymbols: string[] };
+  orderflow?: { binanceSymbols: string[]; heatmapSymbols?: string[] };
   liquidation?: { symbols: string[] };
   volumeAgg?: { symbols: string[] };
 }

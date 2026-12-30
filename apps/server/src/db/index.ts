@@ -176,6 +176,7 @@ const MAIN_MIGRATIONS: string[] = [
 // `ATTACH ... AS of`. Truy vấn không ghi schema: SQLite tìm bảng ở main → temp → of, nên code đọc/ghi không đổi.
 // Nhờ vậy DB chính nhỏ, sao lưu được; file order flow dùng auto_vacuum INCREMENTAL để không phình sau khi xoá theo hạn.
 export const ORDERFLOW_SCHEMA = 'of';
+/** Bảng từng nằm trong DB chính (cần chuyển); bảng tạo sau khi tách file (`book_heat_cols`) không thuộc danh sách. */
 export const ORDERFLOW_TABLES = ['book_samples', 'big_trades', 'liquidations', 'open_interest', 'venue_volume'] as const;
 
 const ORDERFLOW_MIGRATIONS: string[] = [
@@ -185,6 +186,15 @@ const ORDERFLOW_MIGRATIONS: string[] = [
   `CREATE TABLE IF NOT EXISTS of.book_samples (
      symbol TEXT NOT NULL,
      t INTEGER NOT NULL,
+     data BLOB NOT NULL,
+     PRIMARY KEY (symbol, t)
+   );`,
+  // Cột heatmap sổ lệnh gộp sẵn 5 phút (`orderflow/heatStore.ts`), giữ lâu hơn cửa sổ mẫu thô nằm trong RAM.
+  `CREATE TABLE IF NOT EXISTS of.book_heat_cols (
+     symbol TEXT NOT NULL,
+     t INTEGER NOT NULL,
+     n INTEGER NOT NULL,
+     shift REAL NOT NULL,
      data BLOB NOT NULL,
      PRIMARY KEY (symbol, t)
    );`,

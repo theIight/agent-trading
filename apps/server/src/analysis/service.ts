@@ -326,6 +326,7 @@ export class AnalysisService {
     const sym = normalizeSymbol(symbol);
     const of = this.opts.binanceOrderflow;
     if (!of?.has(sym)) throw new ServiceError(`Chưa bật order flow Binance cho ${symbol}`, 404);
+    if (!of.heatmapSymbols.includes(sym)) throw new ServiceError(`Chưa bật heatmap sổ lệnh cho ${symbol}`, 404);
     if (!isTimeframe(tf)) throw new ServiceError(`Khung không hợp lệ: ${tf}`);
     return of.bookHeatmap(sym, tfSeconds(tf), after);
   }
