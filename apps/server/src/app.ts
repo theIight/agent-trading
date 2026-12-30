@@ -27,6 +27,7 @@ import { AgyRunner } from './runner/agyRunner.ts';
 import { ClaudeCodeRunner } from './runner/claudeCodeRunner.ts';
 import type { AgentRunner } from './runner/types.ts';
 import { BinanceOrderflow } from './orderflow/binanceOrderflow.ts';
+import { HeatColumnStore } from './orderflow/heatStore.ts';
 import { BookCollector } from './orderflow/collector.ts';
 import { LiquidationCollector } from './liquidation/collector.ts';
 import { LiquidationService } from './liquidation/service.ts';
@@ -140,7 +141,7 @@ export async function buildApp(deps: AppDeps = {}) {
               bucket: cfg.orderflowBuckets[symbol] ?? 10,
               sampleRangePct: cfg.orderflowSampleRangePctBySymbol[symbol] ?? cfg.orderflowSampleRangePct,
               sampleSec: cfg.orderflowSampleSec,
-              retainH: cfg.orderflowRetainH,
+              retainH: cfg.orderflowHeatmapSymbols.includes(symbol) ? cfg.orderflowHeatmapRetainH : cfg.orderflowRetainH,
               resyncMin: cfg.orderflowResyncMinBySymbol[symbol] ?? cfg.orderflowResyncMin,
               edgeResyncPct: cfg.orderflowEdgeResyncPct,
               edgeResyncMinSec: cfg.orderflowEdgeResyncMinSec,
@@ -174,10 +175,18 @@ export async function buildApp(deps: AppDeps = {}) {
         absorptionQty: cfg.orderflowAbsorb,
         wallMin: cfg.orderflowWallMin,
         offsets: cfg.orderflowOffsets,
+        heatmapSymbols: cfg.orderflowHeatmapSymbols,
+        heatStore: new HeatColumnStore(db, cfg.orderflowHeatmapRetainH),
         chartCandles: symbol => klines.getKlines({ symbol, tf: '1m', limit: 1440, closedOnly: true }).then(r => r.candles),
       })
     : undefined;
   for (const c of collectors) c.start();
+  // Cột heatmap 5 phút: ghi dần cả khi không ai mở chart.
+  const persistHeat = () => {
+    for (const s of binanceOrderflow?.heatmapSymbols ?? [])
+      binanceOrderflow?.persistHeatCols(s).catch((err: Error) => app.log.warn(`[orderflow] ${s}: ghi cột heatmap lỗi: ${err.message}`));
+  };
+  const heatTimer = binanceOrderflow ? setInterval(persistHeat, 60_000) : null;
 
   const liqCollectors =
     deps.orderflow === false
@@ -250,7 +259,7 @@ export async function buildApp(deps: AppDeps = {}) {
       symbols: service.bookmapSymbols,
       offsets: Object.fromEntries(service.bookmapSymbols.map(s => [s, cfg.bookmapOffsets[s] ?? 0])),
     } satisfies BookmapUiConfig,
-    orderflow: { binanceSymbols: service.orderflowSymbols },
+    orderflow: { binanceSymbols: service.orderflowSymbols, heatmapSymbols: binanceOrderflow?.heatmapSymbols ?? [] },
     liquidation: { symbols: liquidation?.symbols ?? [] },
     volumeAgg: { symbols: volumeAgg?.symbols ?? [] },
   }));
@@ -458,6 +467,7 @@ export async function buildApp(deps: AppDeps = {}) {
     stopTelegram?.();
     await stopBot?.();
     await snapshotter?.close();
+    if (heatTimer) clearInterval(heatTimer);
     for (const c of collectors) c.stop();
     await liveWorker?.close();
     for (const c of liqCollectors) c.stop();

@@ -59,11 +59,14 @@ describe('heatmap sổ lệnh (web)', () => {
     expect(m.partialLast).toBe(true);
   });
 
-  it('ghép: khác khung / symbol → thay hẳn; cắt ngoài 24 giờ', () => {
+  it('ghép: khác khung / symbol → thay hẳn; cắt ngoài 720 cột / 30 ngày', () => {
     expect(mergeHeatmap(H([60, 120]), H([900], { colSec: 900 })).cols).toEqual([900]);
     expect(mergeHeatmap(H([60, 120]), H([180], { symbol: 'XAUUSD' })).cols).toEqual([180]);
-    const day = 86400;
-    expect(mergeHeatmap(H([60, 120], { partialLast: false }), H([day + 120, day + 180], { asOf: day + 100 })).cols).toEqual([120, day + 120, day + 180]);
+    const w = 720 * 60;
+    expect(mergeHeatmap(H([60, 120], { partialLast: false }), H([w + 120, w + 180], { asOf: w + 100 })).cols).toEqual([120, w + 120, w + 180]);
+    const d = 86400;
+    const day = (cols: number[], asOf: number) => H(cols, { colSec: d, partialLast: false, asOf });
+    expect(mergeHeatmap(day([0, d, 2 * d], 3 * d), day([31 * d], 31 * d + 10)).cols).toEqual([2 * d, 31 * d]);
   });
 
   it('thang theo thứ hạng phân vị + ẩn ô nhỏ; cường độ kẹp 1–255', () => {

@@ -1,4 +1,4 @@
-import { BOOK_HEATMAP_HOURS, BOOK_HEAT_LIVE_MAX_AGE_SEC, type BookHeatLive, type BookHeatmap } from '@wca/shared';
+import { BOOK_HEATMAP_HOURS, BOOK_HEATMAP_MAX_COLS, BOOK_HEAT_LIVE_MAX_AGE_SEC, type BookHeatLive, type BookHeatmap } from '@wca/shared';
 
 // Logic thuần cho heatmap sổ lệnh: ghép dữ liệu tăng dần, thang màu theo phân vị, bảng màu kiểu Bookmap.
 
@@ -10,10 +10,10 @@ export function lastClosedCol(h: BookHeatmap | null): number | undefined {
 
 /**
  * Ghép bản mới vào bản cũ: khác symbol / độ dài cột → thay hẳn; cùng → giữ cột cũ trước cột mới đầu tiên
- * (cột đang chạy cũ bị thay), cắt cột ngoài 24 giờ tính từ `next.asOf`.
+ * (cột đang chạy cũ bị thay), cắt cột ngoài `BOOK_HEATMAP_HOURS` hoặc quá `BOOK_HEATMAP_MAX_COLS` cột tính từ `next.asOf` (tab mở lâu không phình).
  */
 export function mergeHeatmap(prev: BookHeatmap | null, next: BookHeatmap): BookHeatmap {
-  const from = next.asOf - BOOK_HEATMAP_HOURS * 3600;
+  const from = next.asOf - Math.min(BOOK_HEATMAP_HOURS * 3600, BOOK_HEATMAP_MAX_COLS * next.colSec);
   const same = prev && prev.symbol === next.symbol && prev.colSec === next.colSec && prev.bucket === next.bucket;
   const firstNew = next.cols[0] ?? Number.POSITIVE_INFINITY;
   const keep: number[] = [];

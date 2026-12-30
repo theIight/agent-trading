@@ -1,7 +1,7 @@
 // Heatmap sổ lệnh (liquidity heatmap): khối lượng lệnh chờ trung bình theo bucket giá × cột thời gian.
 
-/** Độ dài lịch sử tối đa của heatmap sổ lệnh (giờ) = thời gian collector giữ mẫu. */
-export const BOOK_HEATMAP_HOURS = 24;
+/** Độ dài lịch sử tối đa của heatmap sổ lệnh (giờ): 30 ngày; khung nhỏ bị giới hạn bởi số cột. */
+export const BOOK_HEATMAP_HOURS = 720;
 /** Số cột tối đa một heatmap. */
 export const BOOK_HEATMAP_MAX_COLS = 720;
 /** Mức giá vắng khỏi sổ lệnh quá bấy nhiêu giây thì thôi kéo dài sang phải. */

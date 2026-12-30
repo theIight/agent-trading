@@ -21,6 +21,15 @@ afterEach(() => {
 });
 
 describe('order flow config mặc định', () => {
+  it('chỉ BTC có heatmap giữ 30 ngày; symbol khác giữ 24 giờ; giá trị < 24 bị nâng', async () => {
+    const cfg = await loadConfig();
+    expect(cfg.orderflowHeatmapSymbols).toEqual(['BTCUSDT']);
+    expect([cfg.orderflowHeatmapRetainH, cfg.orderflowRetainH]).toEqual([720, 24]);
+    const low = await loadConfig({ ORDERFLOW_RETAIN_H: '6', ORDERFLOW_HEATMAP_RETAIN_H: '1', ORDERFLOW_HEATMAP_SYMBOLS: 'btcusdt, xauusd' });
+    expect([low.orderflowHeatmapRetainH, low.orderflowRetainH]).toEqual([24, 24]);
+    expect(low.orderflowHeatmapSymbols).toEqual(['BTCUSDT', 'XAUUSD']);
+  });
+
   it('đủ 10 symbol, 8 coin mới dùng futures cùng tên, resync 5 phút, offset 0', async () => {
     const cfg = await loadConfig();
     expect(cfg.orderflowBinanceSymbols).toEqual(['BTCUSDT', 'XAUUSD', ...COINS]);
