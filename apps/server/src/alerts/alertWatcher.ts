@@ -410,7 +410,8 @@ export class AlertWatcher {
 
   // ---------- Đường nhanh ----------
 
-  private refreshFeeds(): void {
+  /** Đăng ký / huỷ giá realtime theo alert đang mở và nguồn hiện có. */
+  refreshFeeds(): void {
     const feed = this.opts.priceFeed;
     if (!feed || this.stopped) return;
     const armed = this.opts.repo.armed();

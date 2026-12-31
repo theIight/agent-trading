@@ -1,4 +1,4 @@
-import type { AnalysisRecord, PriceAlert, ChartAlert, ChartAlertPatch, BookHeatmap, BookmapUiConfig, InstrumentInfo, KlinesResponse, LiveLiquidations, VolumeAggResponse, OrderflowLevel, ProgressEvent, RunnerId, RunnerInfo, Timeframe, WallSegment, SetupHistoryRecord, SetupPerformanceSummary, RefinedTrade, RefinedPerformanceSummary, ReanalysisWatch } from '@wca/shared';
+import type { AnalysisRecord, PriceAlert, ChartAlert, ChartAlertPatch, BookHeatmap, BookmapUiConfig, InstrumentInfo, KlinesResponse, LiveLiquidations, VolumeAggResponse, OrderflowLevel, ProgressEvent, RunnerId, RunnerInfo, Timeframe, WallSegment, SetupHistoryRecord, SetupPerformanceSummary, RefinedTrade, RefinedPerformanceSummary, ReanalysisWatch, OrderflowSymbolPatch, OrderflowSymbolsResponse } from '@wca/shared';
 
 export interface ServerConfig {
   defaultSymbol: string;
@@ -98,6 +98,23 @@ export interface OrderflowStatus {
 /** Trạng thái collector order flow Binance của symbol. */
 export function fetchOrderflowStatus(symbol: string): Promise<OrderflowStatus> {
   return request(`/api/orderflow/${encodeURIComponent(symbol)}`);
+}
+
+/** Coin theo dõi order flow (chọn trong bảng ⚙). */
+export function fetchOrderflowSymbols(): Promise<OrderflowSymbolsResponse> {
+  return request('/api/orderflow-symbols');
+}
+
+export function fetchOrderflowAvailable(): Promise<{ symbols: string[] }> {
+  return request('/api/orderflow-symbols/available');
+}
+
+export function patchOrderflowSymbol(symbol: string, patch: OrderflowSymbolPatch): Promise<OrderflowSymbolsResponse> {
+  return request(`/api/orderflow-symbols/${encodeURIComponent(symbol)}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
 }
 
 export interface LiveOrderflow {

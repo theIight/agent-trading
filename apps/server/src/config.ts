@@ -153,7 +153,9 @@ export const config = {
   bookmapMaxAgeMin: int('BOOKMAP_MAX_AGE_MIN', 30),
   /** Order flow từ Binance (server tự ghi sổ lệnh qua WebSocket) cho các symbol chart này. Rỗng = tắt. */
   orderflowBinanceSymbols: (process.env.ORDERFLOW_BINANCE_SYMBOLS ?? ['BTCUSDT', 'XAUUSD', ...ORDERFLOW_COINS].join(',')).split(',').map(s => s.trim().toUpperCase()).filter(Boolean),
-  /** Nguồn Binance của symbol chart, theo `ORDERFLOW_SOURCE_<SYMBOL>=spot|futures:<SYMBOL_BINANCE>`; thiếu = spot cùng tên. */
+  /** Số coin theo dõi order flow tối đa khi thêm từ UI. */
+  orderflowMaxSymbols: Math.max(1, int('ORDERFLOW_MAX_SYMBOLS', 20)),
+  /** Nguồn Binance của symbol chart, theo `ORDERFLOW_SOURCE_<SYMBOL>=spot|futures:<SYMBOL_BINANCE>`; thiếu = futures cùng tên. */
   orderflowSources: orderflowSources({
     BTCUSDT: { market: 'spot', symbol: 'BTCUSDT' },
     XAUUSD: { market: 'futures', symbol: 'XAUUSDT' },
@@ -175,11 +177,11 @@ export const config = {
    *  8 top coin mặc định ±3%: sổ futures 1000 mức của altcoin phủ ±10–30% → ~17 KB/mẫu (~150 MB/24h/mã) nếu không giới hạn. */
   orderflowSampleRangePct: num('ORDERFLOW_SAMPLE_RANGE_PCT', 0),
   orderflowSampleRangePctBySymbol: symbolNums('ORDERFLOW_SAMPLE_RANGE_PCT_', ofCoin(() => 3)),
-  /** Giờ giữ mẫu sổ lệnh / lệnh lớn của symbol không có heatmap; tối thiểu 24 (cửa sổ lịch sử tường). */
+  /** Giờ giữ mẫu sổ lệnh / lệnh lớn; tối thiểu 24 (cửa sổ lịch sử tường). */
   orderflowRetainH: Math.max(24, int('ORDERFLOW_RETAIN_H', 24)),
-  /** Symbol có heatmap sổ lệnh (phải nằm trong `ORDERFLOW_BINANCE_SYMBOLS`). Rỗng = tắt. */
+  /** Symbol có heatmap sổ lệnh mặc định; công tắc trong ⚙ được ưu tiên hơn. */
   orderflowHeatmapSymbols: (process.env.ORDERFLOW_HEATMAP_SYMBOLS ?? 'BTCUSDT').split(',').map(s => s.trim().toUpperCase()).filter(Boolean),
-  /** Giờ giữ mẫu sổ lệnh + cột heatmap của symbol có heatmap (30 ngày), tối thiểu 24. */
+  /** Giờ giữ cột heatmap 5 phút (30 ngày), tối thiểu 24. */
   orderflowHeatmapRetainH: Math.max(24, int('ORDERFLOW_HEATMAP_RETAIN_H', 720)),
   orderflowResyncMin: int('ORDERFLOW_RESYNC_MIN', 30),
   /** Giá còn cách mép vùng phủ snapshot < N% độ rộng phía đó → snapshot lại sớm (0 = tắt). */

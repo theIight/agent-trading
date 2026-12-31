@@ -234,7 +234,7 @@ export class AnalysisService {
     const bookmap = input.bookmap ? this.prepareBookmap(symbol, input.bookmap, runner) : null;
     const binanceOf = Boolean(input.orderflow);
     if (binanceOf && !this.opts.binanceOrderflow?.has(symbol)) {
-      throw new ServiceError(`Chưa bật order flow Binance cho ${symbol} (ORDERFLOW_BINANCE_SYMBOLS)`);
+      throw new ServiceError(`Chưa bật order flow Binance cho ${symbol} (thêm trong ⚙ → Order flow)`);
     }
 
     let hasScreenshot = false;

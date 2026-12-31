@@ -73,8 +73,8 @@ export interface BinanceOrderflowOptions {
   offsets?: Record<string, number>;
   /** Nến 1m của chart ĐÃ ĐÓNG ~24h, để tính basis; không có → dùng offset dự phòng. */
   chartCandles?: (symbol: string) => Promise<readonly { time: number; close: number }[]>;
-  /** Symbol có heatmap sổ lệnh; thiếu = mọi symbol. */
-  heatmapSymbols?: string[];
+  /** Symbol có heatmap sổ lệnh (hàm = đổi được lúc đang chạy); thiếu = mọi symbol. */
+  heatmapSymbols?: readonly string[] | (() => readonly string[]);
   /** Cột heatmap 5 phút lưu DB (khung ≥ 5 phút xem được lịch sử dài); thiếu → mọi khung dựng từ mẫu thô 24h. */
   heatStore?: HeatColumnStore;
   fetchImpl?: typeof fetch;
@@ -152,8 +152,15 @@ export class BinanceOrderflow {
   }
 
   get heatmapSymbols(): string[] {
-    const list = this.opts.heatmapSymbols;
+    const opt = this.opts.heatmapSymbols;
+    const list = typeof opt === 'function' ? opt() : opt;
     return list ? this.symbols.filter(s => list.includes(s)) : this.symbols;
+  }
+
+  /** Collector của symbol vừa được thêm / bỏ: bỏ mọi cache (ngưỡng, khoảng dữ liệu có thể đã khác). */
+  forget(symbol: string): void {
+    for (const m of [this.candleCache, this.liveCache, this.sampleCache, this.chartCache, this.wallTrackers]) m.delete(symbol);
+    for (const key of [...this.heatCache.keys()]) if (key.startsWith(`${symbol}:`)) this.heatCache.delete(key);
   }
 
   status(symbol: string): CollectorStatus | null {
@@ -300,7 +307,6 @@ export class BinanceOrderflow {
       // Dựng lại nhiều ngày: nhường event loop giữa các giờ.
       if (from < end) await yieldLoop();
     }
-    store.prune(symbol, now);
   }
 
   /** Cột `colSec` (bội số 5 phút) từ `from` tới `now`: cột 5 phút trong DB + phần chưa ghi dựng từ mẫu thô. */
