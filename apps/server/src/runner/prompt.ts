@@ -41,6 +41,14 @@ export function buildUserPrompt(req: AgentRunRequest): string {
           '--- Hết bối cảnh ---',
         ]
       : []),
+    ...(req.reanalysis && req.followupContext
+      ? [
+          'PHÂN TÍCH LẠI: một điều kiện "xem lại khi" của lần phân tích trước vừa khớp. Đọc lại dữ liệu mới và đánh giá độc lập từ đầu; điều kiện khớp KHÔNG có nghĩa là phải có lệnh.',
+          '--- Lý do chạy lại ---',
+          req.followupContext,
+          '--- Hết lý do ---',
+        ]
+      : []),
     '',
     `Làm theo quy trình trong system prompt rồi gọi submit_analysis với analysisId="${req.analysisId}".`,
   ].join('\n');

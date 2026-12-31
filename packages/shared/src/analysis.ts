@@ -150,6 +150,21 @@ export const tradeSetupSchema = z.object({
   refinedEntry: refinedEntrySchema.optional().describe('SL tầng 2 trên khung nhỏ (tuỳ chọn); không thay thế stopLoss cấu trúc'),
 });
 
+/** Điều kiện server canh được để phân tích lại sau khi đứng ngoài (nút "Canh & phân tích lại"). */
+export const WATCH_TRIGGER_KINDS = ['ZONE_TOUCH', 'CLOSE_ABOVE', 'CLOSE_BELOW'] as const;
+export type WatchTriggerKind = (typeof WATCH_TRIGGER_KINDS)[number];
+export const RECONSIDER_TRIGGER_TFS = ['5m', '15m', '1h', '4h', '1d'] as const;
+
+export const reconsiderTriggerSchema = z.object({
+  kind: z.enum(WATCH_TRIGGER_KINDS).describe('ZONE_TOUCH = nến 1m chạm vùng [low, high]; CLOSE_ABOVE/CLOSE_BELOW = nến closeTf đã đóng vượt mức (low = high = mức)'),
+  low: price,
+  high: price,
+  closeTf: z.enum(RECONSIDER_TRIGGER_TFS).optional().describe('Bắt buộc với CLOSE_*; thiếu thì dùng 1h'),
+  side: z.enum(['LONG', 'SHORT']).describe('Hướng setup sẽ xét khi điều kiện khớp'),
+  note: note.default('').describe('Điều server không xét được (volume, Spring/Test, CHoCH…): cần kiểm tra gì khi phân tích lại'),
+});
+export type ReconsiderTrigger = z.output<typeof reconsiderTriggerSchema>;
+
 export const TRADE_DECISIONS = ['ENTER', 'WAIT_FOR_SETUP', 'STAND_ASIDE'] as const;
 
 export const tradePlanSchema = z.object({
@@ -158,6 +173,11 @@ export const tradePlanSchema = z.object({
     .describe('ENTER = vào lệnh ngay (cần setup MARKET); WAIT_FOR_SETUP = chờ setup kích hoạt; STAND_ASIDE = đứng ngoài'),
   reason: z.string().min(1).max(1000).describe('Lý do quyết định (tiếng Việt)'),
   reconsiderWhen: note.default('').describe('Bắt buộc khi STAND_ASIDE: mức giá / sự kiện cần thấy để phân tích lại'),
+  reconsiderTriggers: z
+    .array(reconsiderTriggerSchema)
+    .max(4)
+    .default([])
+    .describe('Bắt buộc ≥ 1 khi STAND_ASIDE (chế độ standard): các mức giá trong reconsiderWhen dưới dạng server canh được'),
   setups: z.array(tradeSetupSchema).max(2).default([]).describe('Tối đa 2: setup chính (thuận khung lớn) + phương án B'),
 });
 
@@ -240,8 +260,6 @@ export const isAnalysisMode = (v: unknown): v is AnalysisMode => typeof v === 's
 
 export const WATCH_DECISIONS = ['ANALYZE_NOW', 'WATCH', 'NO_TRADE'] as const;
 export type WatchDecision = (typeof WATCH_DECISIONS)[number];
-export const WATCH_TRIGGER_KINDS = ['ZONE_TOUCH', 'CLOSE_ABOVE', 'CLOSE_BELOW'] as const;
-export type WatchTriggerKind = (typeof WATCH_TRIGGER_KINDS)[number];
 export const WATCH_TRIGGER_TFS = ['15m', '1h', '4h'] as const;
 export const WATCH_INVALIDATION_TFS = ['1h', '4h', '1d'] as const;
 
@@ -359,6 +377,8 @@ export interface AnalysisRecord {
   mode?: AnalysisMode;
   /** Phân tích do auto scan tạo. */
   auto?: AnalysisAutoInfo;
+  /** Phân tích lại do phiên canh của phân tích này (id gốc) kích hoạt. */
+  reanalysisOf?: string;
   /** Chi phí runner báo (USD), nếu có. */
   costUsd?: number;
   /** Phân loại lỗi khi FAILED: `RATE_LIMIT` = runner hết hạn mức / bị giới hạn tốc độ. */

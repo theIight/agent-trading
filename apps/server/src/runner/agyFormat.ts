@@ -6,6 +6,8 @@ import {
   orderflowLevelSchema,
   orderflowSchema,
   phaseSpanSchema,
+  RECONSIDER_TRIGGER_TFS,
+  reconsiderTriggerSchema,
   REFINED_TRIGGERS,
   refinedEntrySchema,
   scenarioSchema,
@@ -45,6 +47,7 @@ const OBJECTS: [string, AnyObject][] = [
   ['levels[]', levelSchema as unknown as AnyObject],
   ['scenarios[]', scenarioSchema as unknown as AnyObject],
   ['tradePlan', tradePlanSchema as unknown as AnyObject],
+  ['tradePlan.reconsiderTriggers[]', reconsiderTriggerSchema as unknown as AnyObject],
   ['tradePlan.setups[]', tradeSetupSchema as unknown as AnyObject],
   ['setups[].refinedEntry', refinedEntrySchema as unknown as AnyObject],
   ['orderflow (chỉ khi có ảnh Bookmap hoặc order flow Binance)', orderflowSchema as unknown as AnyObject],
@@ -71,6 +74,7 @@ export const SUBMIT_FORMAT_APPENDIX = [
   `- events[].type: ${WYCKOFF_EVENT_TYPES.join(', ')}`,
   '- topDown[].role: HTF, PRIMARY, LTF. levels[].kind: SUPPORT, RESISTANCE, CREEK, ICE, INVALIDATION, TARGET.',
   '- tradePlan.decision: ENTER, WAIT_FOR_SETUP, STAND_ASIDE. setups[].direction: LONG, SHORT. setups[].entryType: MARKET, LIMIT, STOP.',
+  `- tradePlan.reconsiderTriggers[] (≥ 1 khi STAND_ASIDE, quyết định khác để rỗng): kind ZONE_TOUCH, CLOSE_ABOVE, CLOSE_BELOW (CLOSE_* dùng low = high = mức, closeTf ${RECONSIDER_TRIGGER_TFS.join('/')}); side LONG, SHORT.`,
   `- setups[].trigger: ${SETUP_TRIGGERS.join(', ')}. refinedEntry.trigger: ${REFINED_TRIGGERS.join(', ')}`,
   `- orderflow.levels[].kind: ${ORDERFLOW_LEVEL_KINDS.join(', ')}. image / lastPrices[].image: htf, ltf. sizeSource: ${ORDERFLOW_SIZE_SOURCES.join(', ')}. Không gửi price/offset/measuredOffset (server tự tính). Với ảnh Bookmap, mỗi levels[] bắt buộc có image và bookmapPrice. Với order flow Binance chỉ gửi summary + cvd (server tự gắn levels).`,
   '- watchPlan (chỉ htf-scan): decision ANALYZE_NOW, WATCH, NO_TRADE; triggers[].kind ZONE_TOUCH, CLOSE_ABOVE, CLOSE_BELOW (CLOSE_* dùng low = high = mức, closeTf 15m/1h/4h); triggers[].side LONG, SHORT; invalidations[].kind CLOSE_ABOVE, CLOSE_BELOW, closeTf 1h/4h/1d. reason ≥ 20 ký tự.',
@@ -100,7 +104,7 @@ export function buildAgySkeleton(req: Pick<AgentRunRequest, 'analysisId' | 'symb
       phases: ['<{tf, phase, start, end}>'],
       levels: ['<{kind, price, tf, note}>'],
       scenarios: ['<{name, probability, bias, path:[{time, price}…], trigger, invalidation, note}>'],
-      tradePlan: { decision: '<ENTER|WAIT_FOR_SETUP|STAND_ASIDE>', reason: '<≥ 20 ký tự>', reconsiderWhen: '<bắt buộc nếu STAND_ASIDE>', setups: ['<0–2 setup>'] },
+      tradePlan: { decision: '<ENTER|WAIT_FOR_SETUP|STAND_ASIDE>', reason: '<≥ 20 ký tự>', reconsiderWhen: '<bắt buộc nếu STAND_ASIDE>', reconsiderTriggers: ['<{kind: ZONE_TOUCH|CLOSE_ABOVE|CLOSE_BELOW, low, high, closeTf?, side: LONG|SHORT, note}> — STAND_ASIDE cần ≥ 1, không thì []'], setups: ['<0–2 setup>'] },
       tfConflicts: [],
       ...(req.hasBookmap
         ? {

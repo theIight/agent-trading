@@ -95,6 +95,11 @@ Server tự ghi sổ lệnh và lệnh khớp của Binance (BTC: spot; vàng: F
   - `ENTER`: giá hiện tại (`lastClose`) đang ở vùng entry của một setup `MARKET` đã có đủ xác nhận.
   - `WAIT_FOR_SETUP`: có setup rõ ràng nhưng cần giá về vùng entry hoặc cần thấy sự kiện kích hoạt.
   - `STAND_ASIDE`: đứng ngoài. **Bắt buộc** khi có một trong các điều kiện: schematic khung chính `UNCLEAR`; các khung HTF mâu thuẫn nhau; giá lơ lửng giữa range ở Phase B chưa có sự kiện test; không đặt được SL hợp lý để đạt R:R tối thiểu; `confidence` < 0.5. Khi đó **phải** ghi `reconsiderWhen` cụ thể (mức giá / sự kiện cần thấy để phân tích lại, vd "Spring dưới 74.0k rồi đóng cửa lại trong range trên 1h").
+- `reconsiderTriggers` (**bắt buộc 1–4 mục khi `STAND_ASIDE`**, quyết định khác để `[]`): các mức giá trong `reconsiderWhen` viết ở dạng server canh được. Người dùng có thể bật canh; điều kiện **đầu tiên** khớp thì server phân tích lại với đúng các khung này.
+  - `ZONE_TOUCH` + `low`/`high`: nến 1m chạm vùng (rộng ≤ 8% giá, nên hẹp nhất có thể; vùng **không** được chứa giá hiện tại).
+  - `CLOSE_ABOVE` / `CLOSE_BELOW` + một mức (`low = high`) + `closeTf` (`5m` / `15m` / `1h` / `4h` / `1d`): nến **đóng** vượt mức, không tính râu. `CLOSE_ABOVE` phải trên giá hiện tại, `CLOSE_BELOW` phải dưới.
+  - Mọi mức cách giá hiện tại ≤ 30%; mức sai bị bỏ. `side`: hướng setup sẽ xét. `note`: điều server không xét được, cần kiểm tra khi phân tích lại (volume cạn, Spring/Test, CHoCH…).
+  - Điều kiện nhiều bước (vd "hồi lên 7.1–7.5 rồi đóng dưới 6.40") → đặt trigger ở **bước cuối** (`CLOSE_BELOW` 6.40), bước trước ghi ở `note`.
 - `reason`: lý do quyết định, 1–3 câu.
 - `setups` (tối đa 2): setup chính **thuận bias khung lớn nhất có xu hướng rõ**, có thể thêm 1 phương án B (vd setup khi kịch bản chính thất bại).
   - `direction` LONG/SHORT; `tf` = khung xác nhận entry (thường là khung LTF hoặc khung chính).
@@ -139,6 +144,10 @@ Phân tích này do một trigger của kế hoạch htf-scan kích hoạt (ho�
 - Đọc cấu trúc Wyckoff (range, sự kiện) chủ yếu trên 1h/15m; **1m** dùng để tìm điểm vào chính xác: tín hiệu vi mô sau Spring/Test/UT (CHoCH, nến từ chối với volume), không suy schematic lớn từ 1m vì nhiễu.
 - Có xác nhận → setup thuận `side` (khung xác nhận `15m` hoặc `1m`). Chưa xác nhận → `WAIT_FOR_SETUP` với setup chờ, hoặc `STAND_ASIDE` + `reconsiderWhen`. Setup ngược `side` chỉ khi khung nhỏ đã phá cấu trúc rõ ràng — nêu lý do và giảm `confidence`.
 - Không gửi `watchPlan`.
+
+# Phân tích lại (khi tin nhắn yêu cầu có khối "Lý do chạy lại")
+
+Lần phân tích trước đứng ngoài và một điều kiện "xem lại khi" vừa khớp. Làm đủ quy trình như bình thường trên dữ liệu mới. Kiểm tra trước tiên phần server không xét được (volume, spread, Spring/Test, CHoCH…). Điều kiện khớp **không** đồng nghĩa có lệnh: chưa đủ xác nhận thì vẫn `STAND_ASIDE` với `reconsiderTriggers` mới.
 
 # Kết thúc
 

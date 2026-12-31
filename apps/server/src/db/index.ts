@@ -170,6 +170,29 @@ const MAIN_MIGRATIONS: string[] = [
      note TEXT
    );`,
   `CREATE INDEX IF NOT EXISTS idx_auto_deferred_status ON auto_deferred(status, not_before);`,
+  // Phiên "Canh & phân tích lại" (unix giây). triggers / checked_until: JSON, cùng thứ tự.
+  `CREATE TABLE IF NOT EXISTS reanalysis_watches (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     analysis_id TEXT NOT NULL,
+     symbol TEXT NOT NULL,
+     primary_tf TEXT NOT NULL,
+     tfs TEXT NOT NULL,
+     triggers TEXT NOT NULL,
+     checked_until TEXT NOT NULL,
+     status TEXT NOT NULL,
+     status_at INTEGER NOT NULL,
+     active_at INTEGER NOT NULL,
+     expires_at INTEGER NOT NULL,
+     fired_at INTEGER,
+     fired_trigger INTEGER,
+     fired_price REAL,
+     new_analysis_id TEXT,
+     retry_at INTEGER,
+     retried INTEGER NOT NULL DEFAULT 0,
+     note TEXT
+   );`,
+  `CREATE INDEX IF NOT EXISTS idx_reanalysis_watches_status ON reanalysis_watches(status);`,
+  `CREATE INDEX IF NOT EXISTS idx_reanalysis_watches_analysis ON reanalysis_watches(analysis_id);`,
 ];
 
 // Dữ liệu order flow tạm thời (giữ vài chục giờ, ghi liên tục) nằm ở file riêng, gắn vào kết nối chính bằng
@@ -280,6 +303,11 @@ export function openDb(dbPath: string, opts: OpenDbOptions = {}): Db {
   addColumnIfMissing(db, 'analyses', 'cost_usd', 'REAL');
   addColumnIfMissing(db, 'analyses', 'error_kind', 'TEXT');
   addColumnIfMissing(db, 'analyses', 'retry_at', 'INTEGER');
+  addColumnIfMissing(db, 'analyses', 'reanalysis_of', 'TEXT');
+  // Tự canh tiếp: chuỗi phiên canh nối nhau (hạn canh giữ nguyên qua các phiên).
+  addColumnIfMissing(db, 'reanalysis_watches', 'auto_continue', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing(db, 'reanalysis_watches', 'run_no', 'INTEGER NOT NULL DEFAULT 1');
+  addColumnIfMissing(db, 'reanalysis_watches', 'not_before', 'INTEGER');
   // Alert giá thủ công: lúc đặt / dời mức + nến 1m cuối đã kiểm (canh theo nến).
   addColumnIfMissing(db, 'chart_alerts', 'armed_at', 'INTEGER');
   addColumnIfMissing(db, 'chart_alerts', 'checked_until', 'INTEGER');

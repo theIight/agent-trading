@@ -28,7 +28,7 @@ function base(over: Partial<AnalysisSubmissionInput> = {}): AnalysisSubmissionIn
       { tf: '4h', role: 'PRIMARY', bias: 'BULLISH', note: 'Spring + test volume thấp' },
     ],
     events: [{ type: 'SC', tf: '4h', time: T0 + 2 * H4, price: 91 }],
-    tradePlan: { decision: 'STAND_ASIDE', reason: 'Chưa có SOS xác nhận, đứng ngoài', reconsiderWhen: 'chờ' },
+    tradePlan: { decision: 'STAND_ASIDE', reason: 'Chưa có SOS xác nhận, đứng ngoài', reconsiderWhen: 'chờ', reconsiderTriggers: [{ kind: 'CLOSE_ABOVE', low: 105, high: 105, closeTf: '1h', side: 'LONG' }] },
     ...over,
   };
 }
@@ -163,6 +163,17 @@ describe('validateSubmission', () => {
     const r = ok(base({ action: { type: 'LONG', entry: 100, stopLoss: 95, takeProfits: [110] } }));
     expect(r.value.action.type).toBe('WAIT');
     expect(r.warnings.join()).toMatch(/Bỏ qua trường action/);
+  });
+
+  it('reconsiderTriggers: STAND_ASIDE bắt buộc (trừ auto scan), lọc mức sai, quyết định khác thì bỏ', () => {
+    const aside = (reconsiderTriggers: unknown[]) => base({ tradePlan: { decision: 'STAND_ASIDE', reason: 'Chưa có SOS xác nhận, đứng ngoài', reconsiderWhen: 'chờ', reconsiderTriggers } });
+    const none = validateSubmission(aside([]), ctx);
+    expect(none.ok).toBe(false);
+    if (!none.ok) expect(none.errors.join()).toMatch(/reconsiderTriggers/);
+    expect(validateSubmission(aside([]), { ...ctx, mode: 'ltf-followup' }).ok).toBe(true);
+    const far = ok(aside([{ kind: 'ZONE_TOUCH', low: 1, high: 1.01, side: 'LONG' }]));
+    expect(far.value.tradePlan.reconsiderTriggers).toEqual([]);
+    expect(far.warnings.join()).toMatch(/Bỏ tradePlan\.reconsiderTriggers\.0/);
   });
 
   it('thiếu tradePlan → lỗi schema', () => {

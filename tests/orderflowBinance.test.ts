@@ -489,7 +489,7 @@ function submission(over: Partial<AnalysisSubmissionInput> = {}): AnalysisSubmis
     summary: 'Tích luỹ 4H sau SC, Spring đã test với volume thấp; khung 1D vẫn trong range lớn, 5m xác nhận LPS.',
     topDown: [{ tf: '4h', role: 'PRIMARY', bias: 'BULLISH', note: 'Spring + test volume thấp' }],
     events: [{ type: 'SC', tf: '4h', time: lastH4() - 20 * 14400, price: 90 }],
-    tradePlan: { decision: 'STAND_ASIDE', reason: 'Chờ LPS xác nhận trên khung nhỏ', reconsiderWhen: 'LPS trên 95 với volume thấp' },
+    tradePlan: { decision: 'STAND_ASIDE', reason: 'Chờ LPS xác nhận trên khung nhỏ', reconsiderWhen: 'LPS trên 95 với volume thấp', reconsiderTriggers: [{ kind: 'CLOSE_ABOVE', low: 105, high: 105, closeTf: '1h', side: 'LONG' }] },
     ...over,
   };
 }

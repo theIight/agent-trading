@@ -43,7 +43,7 @@
 | `phases[]` (≤ 10) | `{tf, phase, start, end}` |
 | `levels[]` (≤ 20) | `{kind ∈ SUPPORT/RESISTANCE/CREEK/ICE/INVALIDATION/TARGET, price, tf?, note}` |
 | `scenarios[]` (≤ 3) | `{name, probability, bias, path[2..12]{time, price}, trigger, invalidation, note}` |
-| `tradePlan` | `{decision ∈ ENTER/WAIT_FOR_SETUP/STAND_ASIDE, reason, reconsiderWhen, setups[≤2]}` — xem 3.1 |
+| `tradePlan` | `{decision ∈ ENTER/WAIT_FOR_SETUP/STAND_ASIDE, reason, reconsiderWhen, reconsiderTriggers[≤4], setups[≤2]}` — xem 3.1 |
 | `action` | Không do agent gửi (bị bỏ qua + warning). Server suy ra từ `tradePlan` để tương thích bản ghi cũ |
 | `tfConflicts[]` | Mâu thuẫn giữa các khung |
 | `orderflow?` | Chỉ khi phân tích có order flow (ảnh Bookmap — 3.2, hoặc Binance — 3.3) |
@@ -62,7 +62,8 @@
 
 ### 3.1 Trade plan
 
-* `decision`: `ENTER` (vào ngay, cần setup `MARKET`), `WAIT_FOR_SETUP` (chờ setup kích hoạt), `STAND_ASIDE` (đứng ngoài; **bắt buộc** `reconsiderWhen`).
+* `decision`: `ENTER` (vào ngay, cần setup `MARKET`), `WAIT_FOR_SETUP` (chờ setup kích hoạt), `STAND_ASIDE` (đứng ngoài; **bắt buộc** `reconsiderWhen`, chế độ `standard` thêm `reconsiderTriggers` ≥ 1).
+* `reconsiderTriggers[] = {kind ∈ ZONE_TOUCH/CLOSE_ABOVE/CLOSE_BELOW, low, high, closeTf? ∈ 5m/15m/1h/4h/1d, side, note}`: các mức trong `reconsiderWhen` ở dạng server canh được (ngữ nghĩa như `watchPlan.triggers`), dùng cho nút "Canh & phân tích lại" (5.5). Bản ghi cũ không có trường này.
 * `setups[]` (≤ 2, phần tử đầu = setup chính): `{name, direction ∈ LONG/SHORT, entryType ∈ MARKET/LIMIT/STOP, tf, trigger ∈ SETUP_TRIGGERS, triggerNote, entryLow, entryHigh, stopLoss, takeProfits[1..3], validUntil?, scenario?, confidence, rationale, riskReward?, riskRewardTp1?}`.
 * `refinedEntry?` (SL tầng 2, ước lượng): `{tf ≤ khung chính, trigger ∈ REFINED_TRIGGERS (SETUP_TRIGGERS + CHOCH), condition, stopRule, estStopDistance (đơn vị giá), atr?, riskReward?, riskRewardTp1?}` — khi giá vào vùng entry, chờ tín hiệu khung nhỏ, SL sau đỉnh/đáy tín hiệu + đệm ATR. Không thay thế `stopLoss` cấu trúc.
 * `MARKET` = giá đang ở vùng entry; `LIMIT` = chờ hồi về (LONG vùng dưới giá, SHORT vùng trên); `STOP` = chờ phá vỡ (LONG vùng trên giá, SHORT vùng dưới).
@@ -146,6 +147,7 @@ Tự sửa + ghi `warnings`:
 * Scenario: path sắp theo thời gian; tổng xác suất ≠ 1 → chuẩn hoá (cảnh báo khi lệch > 0.05).
 * Trade plan (`validate/tradePlan.ts`), `P` = **giá hiện tại** lúc nộp = close nến **1m đã đóng** gần nhất (mọi chế độ, không phụ thuộc khung chính; không lấy được 1m hoặc 1m cũ hơn khung chính → close nến khung chính đã đóng), dung sai vùng entry = 0.25 × ATR14 khung chính:
   * `STAND_ASIDE` thiếu `reconsiderWhen` → **lỗi** trả về agent.
+  * `reconsiderTriggers`: agent nộp `STAND_ASIDE` ở chế độ `standard` mà rỗng → **lỗi**. Chuẩn hoá như `watchPlan.triggers` nhưng mức cách `P` ≤ 30%, vùng rộng ≤ 8%, và vùng đang chứa giá bị bỏ. Bị lọc hết → chỉ warning. Quyết định cuối khác `STAND_ASIDE` → bỏ cả danh sách.
   * `entryLow > entryHigh` → đảo. LONG cần `SL < entryLow` và mọi TP `> entryHigh`; SHORT ngược lại; sai → **bỏ setup**. TP sắp từ gần đến xa.
   * Giá đã qua SL (trừ setup `STOP` chưa kích hoạt) hoặc đã qua TP xa nhất → bỏ setup.
   * R:R = |TP xa nhất − giữa vùng entry| / |giữa vùng entry − SL| (server tính, làm tròn 2 số; thêm `riskRewardTp1`). R:R < `SETUP_MIN_RR` (mặc định 2) → **bỏ setup**.
@@ -258,6 +260,18 @@ Bật bằng `AUTOSCAN=1` (mặc định tắt). Giai đoạn 1: `AUTOSCAN_SYMBO
   * **Việc hoãn** (bảng `auto_deferred`, `PENDING → DONE | DROPPED`, xét đầu mỗi lượt canh 1 phút, chờ tiếp nếu lane bị dừng thêm): HTF bị chặn (hoặc tới giờ quét / quét lại mà lane đang dừng) → kế hoạch `FAILED` "hết hạn mức", hoãn quét HTF (không tính vào lượt thử lại 1 lần của lỗi thường; kế hoạch mới ghi "chạy lại sau hạn mức"); mở lại sau 12:00 UTC của ngày quét → bỏ, báo lane nghỉ. LTF bị chặn → hoàn lượt quota, hoãn chạy lại một lần cho cùng trigger / ANALYZE_NOW (`auto.retry = true`), chỉ khi kế hoạch còn `ACTIVE` và còn quota/cooldown lúc chạy; chạy lại vẫn bị chặn → bỏ, ghi `skipReason`. Trigger kích hoạt / ANALYZE_NOW khi lane đang dừng → trigger `FIRED` + `skipReason` "lane tạm dừng…", hoãn LTF (chưa trừ quota; chạy được thì xoá `skipReason`). Telegram: `⏳` trigger kích hoạt lúc đang dừng, `▶️` hết dừng → chạy việc hoãn.
 * **Khởi động**: kế hoạch `PENDING` mà phân tích HTF đã kết thúc (server tắt giữa chừng → `FAILED`) → xử lý như kết quả; lane chưa có kế hoạch hôm nay, đã qua giờ quét và trước 12:00 UTC → quét bù ngay.
 * **API**: `GET /api/autoscan/config` → `{enabled, symbols, lanes[{id, runner, model?}], scanTimeUtc}`; `GET /api/autoscan/plans?days=14&lane=&symbol=` → `{plans: AutoPlan[]}` (kèm `triggers[]`); `GET /api/autoscan/stats?days=30` → `{days, lanes: AutoLaneStats[]}` mỗi lane: số kế hoạch / lỗi, phân bố decision, trigger kích hoạt / bỏ qua, số lần huỷ, số LTF / LTF lỗi, số setup (alert scope lane), lệnh đã đóng, thắng (`TP_FULL`/`TP_PARTIAL`), thua (`SL_HIT`), win rate, tổng R, R trung bình (từ `setup_history`), thời gian chạy trung bình, tổng `costUsd`, `rateLimited` (số phân tích auto bị chặn hạn mức), `pausedUntil?` (ms). Contract trong `packages/shared/src/autoscan.ts`. `POST /internal/autoscan/scan` (localhost + `x-wca-token`) chạy ngay một vòng quét HTF (409 khi tắt) — dùng bởi `scripts/autoscan-run.ts [--watch-min N] [--plans-only]`.
+
+### 5.5 Canh & phân tích lại (`apps/server/src/reanalysis`)
+
+Nút dưới "Xem lại khi" của kết quả `STAND_ASIDE` (chế độ `standard`, không phải auto scan). Người dùng phải bấm; server không tự bật.
+
+* **Bật**: lưu `reanalysis_watches` (`ARMED`) với `reconsiderTriggers` của phân tích. Danh sách rỗng / bản ghi cũ → nút mờ. Cùng symbol + khung chính → phiên cũ `REPLACED`; tối đa 10 phiên `ARMED`.
+* **Hạn canh** theo khung chính: < 15m → 24 giờ; 15m – < 4h → 3 ngày; ≥ 4h → 7 ngày. Hết hạn → `EXPIRED`, báo Telegram, không phân tích.
+* **Canh** mỗi phút (đóng nến + 3s) bằng `evalTrigger` của auto scan trên nến **đã đóng**, chỉ nến đóng sau lúc bật và trước hạn; kiểm bù tối đa 6 giờ sau restart. Lỗi một mã không ảnh hưởng mã khác.
+* **Khớp** điều kiện đầu tiên → `FIRED` (`UPDATE … WHERE status = 'ARMED'`) → phân tích lại **một lần**, chế độ `standard`, dùng đúng khung chính, khung bối cảnh, runner, model và nguồn order flow của bản gốc (offset Bookmap cũ; nguồn không còn → chạy không có + ghi chú; không kèm ảnh chart). Bản ghi mới có `reanalysisOf`; prompt và `get_analysis_request.followupContext` có khối "Lý do chạy lại".
+* **Tự canh tiếp** (`autoContinue`, ô cạnh nút, mặc định bật, nhớ `wca:reanalysisAuto`; đổi được khi đang canh): kết quả mới vẫn `STAND_ASIDE` → tạo phiên kế tiếp trên kết quả **mới** (điều kiện mới, `runNo` + 1, **giữ nguyên hạn canh** của chuỗi). Hai lần chạy cách nhau ≥ 15 phút: khớp sớm hơn → `FIRED` + `retryAt`, chạy khi đủ giờ. Dừng + báo Telegram khi: có setup (`ENTER` / `WAIT_FOR_SETUP`), đủ 5 lần, hết hạn, kết quả mới không có điều kiện canh được, đã có phiên khác cùng mã + khung, phân tích lỗi / bị huỷ, người dùng huỷ. Huỷ khi phân tích đang chạy → chạy nốt, không canh tiếp.
+* **Kết thúc**: có kết quả → `DONE`; không tự canh tiếp mà vẫn `STAND_ASIDE` thì người dùng bấm canh lại trên kết quả mới. Hết hạn mức → chạy lại một lần lúc mở lại + 2 phút (không rõ giờ → 60 phút, tối đa 24 giờ). Lỗi khác, bị huỷ, hoặc server tắt giữa chừng → `FAILED`. `FIRED` chưa kịp tạo phân tích → chạy tiếp khi khởi động.
+* **API**: `GET / POST / DELETE /api/analyses/:id/watch` → `{watch: ReanalysisWatch | null}`; `POST` nhận `{autoContinue?}`, client không gửi khung hay điều kiện. SSE chung có sự kiện `reanalysis_watch`. UI không tự đổi chart khi phân tích lại xong, thẻ có nút "Xem phân tích mới".
 
 ## 6. Agent runner
 

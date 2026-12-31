@@ -52,10 +52,12 @@ export interface StartInput {
   orderflow?: boolean;
   /** Chế độ phân tích (mặc định `standard`); auto scan dùng `htf-scan` / `ltf-followup`. */
   mode?: unknown;
-  /** Bối cảnh HTF cho `ltf-followup` (server tự dựng, ≤ 2000 ký tự). */
+  /** Bối cảnh HTF cho `ltf-followup`, hoặc lý do chạy lại khi có `reanalysisOf` (server tự dựng, ≤ 2000 ký tự). */
   followupContext?: string;
   /** Phân tích do auto scan tạo. */
   auto?: AnalysisAutoInfo;
+  /** Phân tích lại do phiên canh của phân tích này kích hoạt. */
+  reanalysisOf?: string;
 }
 
 export interface BookmapInput {
@@ -134,6 +136,7 @@ interface Job {
     model?: string;
     mode?: AnalysisMode;
     followupContext?: string;
+    reanalysis?: boolean;
   };
   /** Ảnh Bookmap được copy khi job bắt đầu chạy (ảnh mới nhất dù phải chờ hàng đợi). */
   bookmap?: PendingBookmap;
@@ -224,7 +227,7 @@ export class AnalysisService {
     const mode: AnalysisMode = input.mode === undefined ? 'standard' : isAnalysisMode(input.mode) ? input.mode : (() => {
       throw new ServiceError(`Chế độ phân tích không hợp lệ: ${String(input.mode)}`);
     })();
-    const followupContext = mode === 'ltf-followup' ? input.followupContext?.slice(0, 2000) || undefined : undefined;
+    const followupContext = mode === 'ltf-followup' || input.reanalysisOf ? input.followupContext?.slice(0, 2000) || undefined : undefined;
     const id = randomUUID();
     const primaryTf = input.primaryTf as Timeframe;
     if (input.bookmap && input.orderflow) throw new ServiceError('Chọn một nguồn order flow: ảnh Bookmap hoặc Binance');
@@ -255,6 +258,7 @@ export class AnalysisService {
       ...(binanceOf ? { orderflowSource: 'binance' as const } : {}),
       ...(mode !== 'standard' ? { mode } : {}),
       ...(input.auto ? { auto: input.auto } : {}),
+      ...(input.reanalysisOf ? { reanalysisOf: input.reanalysisOf } : {}),
     };
     this.repo.create({ ...rec, ...(followupContext ? { context: followupContext } : {}) });
     this.queue.push({
@@ -270,6 +274,7 @@ export class AnalysisService {
         model,
         ...(mode !== 'standard' ? { mode } : {}),
         ...(followupContext ? { followupContext } : {}),
+        ...(input.reanalysisOf ? { reanalysis: true } : {}),
       },
       ...(bookmap ? { bookmap } : {}),
     });
@@ -633,7 +638,7 @@ export class AnalysisService {
             watchMaxDistPct: this.opts.watchMaxDistPct ?? 12,
           }
         : {}),
-      ...(rec.mode === 'ltf-followup' ? { followupContext: this.repo.context(rec.id) ?? '' } : {}),
+      ...(rec.mode === 'ltf-followup' || rec.reanalysisOf ? { followupContext: this.repo.context(rec.id) ?? '' } : {}),
     };
   }
 

@@ -1,4 +1,4 @@
-import type { AnalysisRecord, PriceAlert, ChartAlert, ChartAlertPatch, BookHeatmap, BookmapUiConfig, InstrumentInfo, KlinesResponse, LiveLiquidations, VolumeAggResponse, OrderflowLevel, ProgressEvent, RunnerId, RunnerInfo, Timeframe, WallSegment, SetupHistoryRecord, SetupPerformanceSummary, RefinedTrade, RefinedPerformanceSummary } from '@wca/shared';
+import type { AnalysisRecord, PriceAlert, ChartAlert, ChartAlertPatch, BookHeatmap, BookmapUiConfig, InstrumentInfo, KlinesResponse, LiveLiquidations, VolumeAggResponse, OrderflowLevel, ProgressEvent, RunnerId, RunnerInfo, Timeframe, WallSegment, SetupHistoryRecord, SetupPerformanceSummary, RefinedTrade, RefinedPerformanceSummary, ReanalysisWatch } from '@wca/shared';
 
 export interface ServerConfig {
   defaultSymbol: string;
@@ -136,6 +136,23 @@ export function fetchAnalysis(id: string): Promise<AnalysisRecord> {
 /** Alert chạm entry của từng setup (rỗng khi không canh). */
 export function fetchAlerts(id: string): Promise<PriceAlert[]> {
   return request(`/api/analyses/${encodeURIComponent(id)}/alerts`);
+}
+
+/** Phiên "Canh & phân tích lại" mới nhất của phân tích (null = chưa bật lần nào). */
+export async function fetchReanalysisWatch(id: string): Promise<ReanalysisWatch | null> {
+  return (await request<{ watch: ReanalysisWatch | null }>(`/api/analyses/${encodeURIComponent(id)}/watch`)).watch;
+}
+
+const watchUrl = (id: string) => `/api/analyses/${encodeURIComponent(id)}/watch`;
+
+/** Bật canh, hoặc đổi "tự canh tiếp" của phiên đang có. */
+export async function armReanalysisWatch(id: string, autoContinue: boolean): Promise<ReanalysisWatch> {
+  const init = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ autoContinue }) };
+  return (await request<{ watch: ReanalysisWatch }>(watchUrl(id), init)).watch;
+}
+
+export async function cancelReanalysisWatch(id: string): Promise<ReanalysisWatch> {
+  return (await request<{ watch: ReanalysisWatch }>(watchUrl(id), { method: 'DELETE' })).watch;
 }
 
 export function fetchHistory(symbol?: string): Promise<AnalysisRecord[]> {
