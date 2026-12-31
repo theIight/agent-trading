@@ -13,7 +13,7 @@ import {
 import { atr } from '../features/structure.ts';
 import { validateBinanceOrderflow, validateOrderflow, type BinanceOrderflowContext, type OrderflowContext } from './orderflow.ts';
 import { deriveAction, validateTradePlan } from './tradePlan.ts';
-import { validateWatchPlan } from './watchPlan.ts';
+import { validateReconsiderTriggers, validateWatchPlan } from './watchPlan.ts';
 
 // Validator kết quả agent: schema → top-down → snap time/price về nến thật → kiểm tra trade plan.
 // Lỗi nghiêm trọng (schema, thiếu khung top-down) trả về cho agent để sửa; lỗi nhỏ thì tự sửa + warning.
@@ -123,6 +123,9 @@ export function validateSubmission(raw: unknown, ctx: ValidationContext): Valida
     delete s.watchPlan;
     warnings.push('Bỏ watchPlan: chỉ dùng ở chế độ htf-scan');
   }
+  // Chỉ phân tích thường: auto scan có cơ chế canh riêng.
+  if ((ctx.mode ?? 'standard') === 'standard' && s.tradePlan.decision === 'STAND_ASIDE' && !s.tradePlan.reconsiderTriggers.length)
+    errors.push('tradePlan.reconsiderTriggers: STAND_ASIDE cần ≥ 1 điều kiện canh được (ZONE_TOUCH / CLOSE_ABOVE / CLOSE_BELOW) khớp với reconsiderWhen');
   if (s.primaryTf !== ctx.primaryTf) errors.push(`primaryTf phải là ${ctx.primaryTf}`);
 
   // --- Top-down: đủ mọi khung đã chọn, đúng vai trò, thứ tự lớn → nhỏ.
@@ -271,6 +274,12 @@ export function validateSubmission(raw: unknown, ctx: ValidationContext): Valida
   });
   if (!tp.ok) return { ok: false, errors: tp.errors };
   warnings.push(...tp.warnings);
+  // --- Điều kiện phân tích lại: chỉ giữ khi quyết định cuối là đứng ngoài.
+  if (tp.plan.decision === 'STAND_ASIDE') {
+    const rt = validateReconsiderTriggers(tp.plan.reconsiderTriggers, refPrice);
+    warnings.push(...rt.warnings);
+    tp.plan.reconsiderTriggers = rt.triggers;
+  } else tp.plan.reconsiderTriggers = [];
   const value: ValidatedSubmission = { ...s, tradePlan: tp.plan, action: deriveAction(tp.plan) };
 
   // --- Order flow (Bookmap): quy đổi giá, lọc mức ngoài vùng giá, kiểm tra ảnh cũ. Không ảnh hưởng trade plan.

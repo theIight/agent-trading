@@ -1,4 +1,4 @@
-import type { AnalysisResult, AutoTrigger, WatchPlan } from '@wca/shared';
+import { describeWatchTrigger, type AnalysisResult, type AutoTrigger, type WatchPlan } from '@wca/shared';
 
 // Khối "Bối cảnh khung lớn" cho phân tích LTF (ltf-followup): server dựng từ kết quả HTF đã validate.
 
@@ -7,13 +7,7 @@ export const FOLLOWUP_CONTEXT_MAX = 1500;
 const fmt = (x: number) => x.toLocaleString('en-US', { maximumFractionDigits: x >= 1000 ? 1 : x >= 1 ? 3 : 6 });
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-export function describeTrigger(t: Pick<AutoTrigger, 'kind' | 'low' | 'high' | 'closeTf' | 'side'>): string {
-  const where =
-    t.kind === 'ZONE_TOUCH'
-      ? `chạm vùng ${t.low === t.high ? fmt(t.low) : `${fmt(t.low)}–${fmt(t.high)}`}`
-      : `nến ${t.closeTf ?? '1h'} đóng ${t.kind === 'CLOSE_ABOVE' ? 'trên' : 'dưới'} ${fmt(t.low)}`;
-  return t.side ? `${where} (${t.side})` : where;
-}
+export const describeTrigger = describeWatchTrigger;
 
 /**
  * Chuỗi ≤ FOLLOWUP_CONTEXT_MAX ký tự: kết luận HTF, range/mức chính, trigger đã kích hoạt, điều kiện huỷ.

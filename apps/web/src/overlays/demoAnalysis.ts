@@ -64,11 +64,11 @@ export function buildDemoAnalysis(
     return { ...out, refinedEntry: { ...ref, riskReward: rr(mid, fake, far), riskRewardTp1: rr(mid, fake, x.takeProfits[0]!) } };
   };
   const plans: Record<DemoVariant, TradePlan> = {
-    wait: { decision: 'WAIT_FOR_SETUP', reason: 'Demo: chờ LPS hồi về hoặc JAC phá Creek.', reconsiderWhen: '', setups: [withRr(limitLong), withRr(stopLong)] },
-    enter: { decision: 'ENTER', reason: 'Demo: test sau Spring đã xác nhận.', reconsiderWhen: '', setups: [withRr(marketLong)] },
+    wait: { decision: 'WAIT_FOR_SETUP', reason: 'Demo: chờ LPS hồi về hoặc JAC phá Creek.', reconsiderWhen: '', reconsiderTriggers: [], setups: [withRr(limitLong), withRr(stopLong)] },
+    enter: { decision: 'ENTER', reason: 'Demo: test sau Spring đã xác nhận.', reconsiderWhen: '', reconsiderTriggers: [], setups: [withRr(marketLong)] },
     aside: {
       decision: 'STAND_ASIDE', reason: 'Demo: giá giữa range Phase B, chưa có sự kiện test.',
-      reconsiderWhen: 'Spring dưới đáy range rồi đóng cửa lại trong range', setups: [withRr(limitLong)],
+      reconsiderWhen: 'Spring dưới đáy range rồi đóng cửa lại trong range', reconsiderTriggers: [], setups: [withRr(limitLong)],
     },
   };
 

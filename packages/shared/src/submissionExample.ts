@@ -54,6 +54,7 @@ export const SUBMISSION_EXAMPLE: AnalysisSubmissionInput = {
     decision: 'WAIT_FOR_SETUP',
     reason: 'Giá sát đáy climax, không đuổi short; chờ hồi về Ice để short LPSY.',
     reconsiderWhen: '',
+    reconsiderTriggers: [],
     setups: [
       {
         name: 'Short LPSY retest Ice',

@@ -17,8 +17,10 @@ export interface AgentRunRequest {
   instrument?: InstrumentInfo;
   /** Chế độ phân tích (thiếu = standard). */
   mode?: AnalysisMode;
-  /** Bối cảnh HTF cho ltf-followup. */
+  /** Bối cảnh HTF cho ltf-followup, hoặc lý do chạy lại khi `reanalysis`. */
   followupContext?: string;
+  /** Phân tích lại do điều kiện "xem lại khi" của phân tích trước đã khớp. */
+  reanalysis?: boolean;
 }
 
 export interface AgentRunHooks {

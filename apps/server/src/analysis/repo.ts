@@ -20,6 +20,7 @@ interface Row {
   cost_usd: number | null;
   error_kind: string | null;
   retry_at: number | null;
+  reanalysis_of: string | null;
 }
 
 function toRecord(row: Row, withResult = true): AnalysisRecord {
@@ -39,6 +40,7 @@ function toRecord(row: Row, withResult = true): AnalysisRecord {
         : {}),
     ...(isAnalysisMode(row.mode) && row.mode !== 'standard' ? { mode: row.mode } : {}),
     ...(row.auto_json ? { auto: JSON.parse(row.auto_json) as AnalysisAutoInfo } : {}),
+    ...(row.reanalysis_of ? { reanalysisOf: row.reanalysis_of } : {}),
     ...(row.cost_usd !== null && row.cost_usd !== undefined ? { costUsd: row.cost_usd } : {}),
     ...(row.error_kind === 'RATE_LIMIT' ? { errorKind: 'RATE_LIMIT' as const } : {}),
     ...(row.retry_at !== null && row.retry_at !== undefined ? { retryAt: row.retry_at } : {}),
@@ -53,15 +55,15 @@ export class AnalysisRepo {
   constructor(private readonly db: Db) {}
 
   create(
-    rec: Pick<AnalysisRecord, 'id' | 'symbol' | 'primaryTf' | 'tfs' | 'status' | 'createdAt' | 'runner' | 'model' | 'bookmap' | 'orderflowSource' | 'mode' | 'auto'> & {
-      /** Bối cảnh HTF cho ltf-followup (đưa vào prompt / get_analysis_request). */
+    rec: Pick<AnalysisRecord, 'id' | 'symbol' | 'primaryTf' | 'tfs' | 'status' | 'createdAt' | 'runner' | 'model' | 'bookmap' | 'orderflowSource' | 'mode' | 'auto' | 'reanalysisOf'> & {
+      /** Bối cảnh HTF cho ltf-followup / lý do phân tích lại (đưa vào prompt / get_analysis_request). */
       context?: string;
     },
   ): void {
     this.db
       .prepare(
-        `INSERT INTO analyses (id, symbol, primary_tf, tfs, status, created_at, runner, model, bookmap, orderflow_source, mode, auto_json, context)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO analyses (id, symbol, primary_tf, tfs, status, created_at, runner, model, bookmap, orderflow_source, mode, auto_json, context, reanalysis_of)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         rec.id,
@@ -77,10 +79,11 @@ export class AnalysisRepo {
         rec.mode && rec.mode !== 'standard' ? rec.mode : null,
         rec.auto ? JSON.stringify(rec.auto) : null,
         rec.context ?? null,
+        rec.reanalysisOf ?? null,
       );
   }
 
-  /** Bối cảnh HTF đã lưu (ltf-followup). */
+  /** Bối cảnh đã lưu (ltf-followup / phân tích lại). */
   context(id: string): string | null {
     const row = this.db.prepare(`SELECT context FROM analyses WHERE id = ?`).get(id) as { context: string | null } | undefined;
     return row?.context ?? null;

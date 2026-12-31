@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { sortTopDown, type AnalysisRecord, type BookmapUiConfig, type AnalysisResult, type PriceAlert, type ProgressEvent, type RunnerId, type RunnerInfo, type Timeframe } from '@wca/shared';
+import { sortTopDown, type AnalysisRecord, type BookmapUiConfig, type AnalysisResult, type PriceAlert, type ProgressEvent, type ReanalysisWatch, type RunnerId, type RunnerInfo, type Timeframe } from '@wca/shared';
 import { cancelAnalysis, fetchAnalysis, fetchConfig, fetchHistory, fetchRunners, startAnalysis, subscribeSse } from '../api/client.ts';
 import { chartRegistry } from '../chart/chartRegistry.ts';
 import { ALL_LAYERS_ON, type LayerKey, type LayerVisibility } from '../overlays/model.ts';
@@ -317,10 +317,16 @@ export const useAnalysisStore = create<AnalysisState>((set, get) => ({
       for (const l of alertListeners) l(e.alert);
       return;
     }
+    if (e.kind === 'reanalysis_watch') {
+      for (const l of watchListeners) l(e.watch);
+      return;
+    }
     if (e.kind !== 'result' || e.record.status !== 'DONE' || !e.record.result) return;
     const run = get().run;
     if (run && run.id === e.analysisId) return; // đã xử lý qua stream riêng
     void get().loadHistory();
+    // Phân tích lại chạy ngầm: không tự đổi chart đang xem, panel có nút mở kết quả mới.
+    if (e.record.reanalysisOf) return;
     // Kết quả từ Claude Code tương tác cho symbol đang xem → hiển thị luôn.
     if (e.record.symbol === useAppStore.getState().symbol && !run) {
       void get().openAnalysis(e.analysisId);
@@ -334,6 +340,14 @@ const alertListeners = new Set<(a: PriceAlert) => void>();
 export function onAlertEvent(listener: (a: PriceAlert) => void): () => void {
   alertListeners.add(listener);
   return () => alertListeners.delete(listener);
+}
+
+const watchListeners = new Set<(w: ReanalysisWatch) => void>();
+
+/** Nghe phiên "Canh & phân tích lại" đổi trạng thái (từ SSE chung); trả hàm huỷ. */
+export function onReanalysisWatchEvent(listener: (w: ReanalysisWatch) => void): () => void {
+  watchListeners.add(listener);
+  return () => watchListeners.delete(listener);
 }
 
 /** Dùng order flow Binance khi symbol có collector + tick bật. */

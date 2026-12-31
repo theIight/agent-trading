@@ -19,6 +19,7 @@ import {
 } from '@wca/shared';
 import { fetchAlerts, fetchBookmapStatus, fetchOrderflowStatus, type BookmapImageStatus, type OrderflowStatus } from '../api/client.ts';
 import { chartRegistry } from '../chart/chartRegistry.ts';
+import { ReanalysisWatchCard } from './ReanalysisWatchCard.tsx';
 import { SetupHistoryModal } from './SetupHistoryModal.tsx';
 import {
   bookmapEnabled,
@@ -475,7 +476,7 @@ function AlertLine({ alert }: { alert: PriceAlert }) {
   );
 }
 
-function TradePlanCard({ plan, analysisId }: { plan: TradePlan; analysisId?: string }) {
+function TradePlanCard({ plan, analysisId, record }: { plan: TradePlan; analysisId?: string; record: AnalysisRecord | null }) {
   const alerts = useSetupAlerts(analysisId);
   const { selectedSetup, selectSetup, showReferenceSetups, setShowReferenceSetups } = useAnalysisStore();
   const main = plan.setups[0];
@@ -492,6 +493,9 @@ function TradePlanCard({ plan, analysisId }: { plan: TradePlan; analysisId?: str
           <div className="note">
             <b>Xem lại khi:</b> {plan.reconsiderWhen}
           </div>
+        )}
+        {reference && record && !record.auto && (record.mode ?? 'standard') === 'standard' && (
+          <ReanalysisWatchCard key={record.id} record={record} triggers={plan.reconsiderTriggers ?? []} />
         )}
       </div>
       {reference && plan.setups.length > 0 && (
@@ -689,7 +693,7 @@ function Result({ a, record }: { a: AnalysisResult; record: AnalysisRecord | nul
           📊 Hiệu quả setup
         </button>
       </div>
-      {a.tradePlan ? <TradePlanCard plan={a.tradePlan} analysisId={record?.id ?? a.id} /> : <LegacyAction a={a} />}
+      {a.tradePlan ? <TradePlanCard plan={a.tradePlan} analysisId={record?.id ?? a.id} record={record} /> : <LegacyAction a={a} />}
       {showPerfModal && <SetupHistoryModal currentSymbol={record?.symbol ?? a.symbol} onClose={() => setShowPerfModal(false)} />}
 
       {a.orderflow && (

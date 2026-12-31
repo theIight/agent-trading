@@ -1,4 +1,4 @@
-import type { WatchInvalidation, WatchPlan, WatchTrigger } from '@wca/shared';
+import type { ReconsiderTrigger, WatchInvalidation, WatchPlan, WatchTrigger } from '@wca/shared';
 
 // Kiểm tra kế hoạch theo dõi của htf-scan: không tin toạ độ agent, lọc mức quá xa / sai phía / vùng quá rộng.
 
@@ -30,29 +30,32 @@ export function planSide(triggers: readonly WatchTrigger[]): 'LONG' | 'SHORT' | 
   return sides.size === 1 ? [...sides][0]! : null;
 }
 
-export function validateWatchPlan(
-  plan: WatchPlan,
-  ctx: WatchPlanContext,
-): { ok: true; plan: WatchPlan; warnings: string[] } | { ok: false; errors: string[] } {
-  const reason = plan.reason.trim();
-  if (reason.length < MIN_WATCH_REASON_CHARS) {
-    return { ok: false, errors: [`watchPlan.reason: quá ngắn (${reason.length} ký tự, cần ≥ ${MIN_WATCH_REASON_CHARS}) — nêu lý do Wyckoff cụ thể`] };
-  }
-  const ref = ctx.refPrice;
-  const maxDist = ctx.maxDistPct ?? DEFAULT_WATCH_MAX_DIST_PCT;
-  const maxZone = ctx.maxZoneWidthPct ?? DEFAULT_WATCH_MAX_ZONE_PCT;
-  const warnings: string[] = [];
-  let decision = plan.decision;
+type RawTrigger = Omit<WatchTrigger, 'closeTf'> & { closeTf?: string };
 
-  const triggers: WatchTrigger[] = [];
-  plan.triggers.forEach((raw, i) => {
-    const label = `watchPlan.triggers.${i} (${raw.kind} ${fmt(raw.low)}${raw.high !== raw.low ? `–${fmt(raw.high)}` : ''})`;
+export interface TriggerLimits {
+  ref: number;
+  maxDist: number;
+  maxZone: number;
+  /** Bỏ vùng đang chứa giá (mặc định giữ + cảnh báo). */
+  dropActive?: boolean;
+}
+
+/** Chuẩn hoá + lọc trigger (auto scan và điều kiện phân tích lại): đảo low/high, bỏ mức sai phía / quá xa / vùng quá rộng. */
+export function normalizeTriggers<T extends RawTrigger>(
+  raws: readonly T[],
+  path: string,
+  { ref, maxDist, maxZone, dropActive }: TriggerLimits,
+): { triggers: T[]; warnings: string[] } {
+  const warnings: string[] = [];
+  const triggers: T[] = [];
+  raws.forEach((raw, i) => {
+    const label = `${path}.${i} (${raw.kind} ${fmt(raw.low)}${raw.high !== raw.low ? `–${fmt(raw.high)}` : ''})`;
     let { low, high } = raw;
     if (low > high) {
       [low, high] = [high, low];
       warnings.push(`${label}: đảo low/high`);
     }
-    const t: WatchTrigger = { ...raw, low, high };
+    const t: T = { ...raw, low, high };
     if (t.kind === 'ZONE_TOUCH') {
       delete t.closeTf;
       if (((high - low) / ref) * 100 > maxZone) {
@@ -77,9 +80,45 @@ export function validateWatchPlan(
       warnings.push(`Bỏ ${label}: cách giá hiện tại ${d.toFixed(1)}% (> ${maxDist}%)`);
       return;
     }
+    if (t.kind === 'ZONE_TOUCH' && d === 0 && dropActive) {
+      warnings.push(`Bỏ ${label}: vùng đang chứa giá ${fmt(ref)} → khớp ngay, không có gì để chờ`);
+      return;
+    }
     if (t.kind === 'ZONE_TOUCH' && d === 0) warnings.push(`${label}: vùng đang chứa giá ${fmt(ref)} → sẽ kích hoạt ở nến 1m kế tiếp`);
     triggers.push(t);
   });
+  return { triggers, warnings };
+}
+
+/** Giới hạn mức trong `tradePlan.reconsiderTriggers`: rộng hơn auto scan vì dùng cho cả coin biến động mạnh. */
+export const RECONSIDER_MAX_DIST_PCT = 30;
+export const RECONSIDER_MAX_ZONE_PCT = 8;
+
+export function validateReconsiderTriggers(raws: readonly ReconsiderTrigger[], refPrice: number): { triggers: ReconsiderTrigger[]; warnings: string[] } {
+  return normalizeTriggers(raws, 'tradePlan.reconsiderTriggers', {
+    ref: refPrice,
+    maxDist: RECONSIDER_MAX_DIST_PCT,
+    maxZone: RECONSIDER_MAX_ZONE_PCT,
+    dropActive: true,
+  });
+}
+
+export function validateWatchPlan(
+  plan: WatchPlan,
+  ctx: WatchPlanContext,
+): { ok: true; plan: WatchPlan; warnings: string[] } | { ok: false; errors: string[] } {
+  const reason = plan.reason.trim();
+  if (reason.length < MIN_WATCH_REASON_CHARS) {
+    return { ok: false, errors: [`watchPlan.reason: quá ngắn (${reason.length} ký tự, cần ≥ ${MIN_WATCH_REASON_CHARS}) — nêu lý do Wyckoff cụ thể`] };
+  }
+  const ref = ctx.refPrice;
+  const maxDist = ctx.maxDistPct ?? DEFAULT_WATCH_MAX_DIST_PCT;
+  const maxZone = ctx.maxZoneWidthPct ?? DEFAULT_WATCH_MAX_ZONE_PCT;
+  const warnings: string[] = [];
+  let decision = plan.decision;
+
+  const { triggers, warnings: triggerWarnings } = normalizeTriggers(plan.triggers, 'watchPlan.triggers', { ref, maxDist, maxZone });
+  warnings.push(...triggerWarnings);
 
   if (decision === 'NO_TRADE' && triggers.length) {
     warnings.push(`watchPlan: NO_TRADE không dùng triggers → bỏ ${triggers.length} trigger`);

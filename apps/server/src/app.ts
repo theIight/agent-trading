@@ -46,6 +46,9 @@ import { AlertWatcher } from './alerts/alertWatcher.ts';
 import { CollectorPriceFeed } from './alerts/priceFeed.ts';
 import { ChartAlertRepo } from './alerts/chartAlertRepo.ts';
 import { ChartAlertWatcher } from './alerts/chartAlertWatcher.ts';
+import { ReanalysisRepo } from './reanalysis/repo.ts';
+import { ReanalysisWatcher } from './reanalysis/watcher.ts';
+import { registerReanalysisRoutes } from './routes/reanalysis.ts';
 import { SetupHistoryRepo } from './alerts/setupHistoryRepo.ts';
 import { RefinedTradeRepo } from './alerts/refinedTradeRepo.ts';
 import { registerChartAlertRoutes } from './routes/chartAlerts.ts';
@@ -360,14 +363,33 @@ export async function buildApp(deps: AppDeps = {}) {
   registerChartAlertRoutes(app, chartAlertRepo, chartAlertWatcher);
   registerSetupRoutes(app, setupHistoryRepo, refinedTradeRepo);
 
+  // Nút "Canh & phân tích lại" của kết quả Đứng ngoài.
+  const reanalysis = new ReanalysisWatcher({
+    repo: new ReanalysisRepo(db),
+    analyses: service,
+    getRecord: id => repo.get(id),
+    klines,
+    hasOrderflow: sym => service.orderflowSymbols.includes(sym),
+    hasBookmap: sym => service.bookmapSymbols.includes(sym) && service.bookmapStatus(sym).some(s => s.available),
+    notify:
+      tgClient && cfg.telegramChatId
+        ? html => tgClient.sendMessage(cfg.telegramChatId!, html, cfg.telegramThreadId ? { threadId: cfg.telegramThreadId } : {})
+        : undefined,
+    log: msg => app.log.info(msg),
+  });
+  const stopReanalysis = deps.priceAlerts !== false ? reanalysis.start() : null;
+  registerReanalysisRoutes(app, reanalysis);
+
   registerAnalysisRoutes(app, service, repo, internalToken, {
     byAnalysis: id => alertRepo.byAnalysis(id),
     subscribe: listener => {
       const offWatcher = watcher?.subscribe(listener);
       const offChart = chartAlertWatcher.subscribe(listener);
+      const offReanalysis = reanalysis.subscribe(listener);
       return () => {
         offWatcher?.();
         offChart();
+        offReanalysis();
       };
     },
   });
@@ -460,6 +482,8 @@ export async function buildApp(deps: AppDeps = {}) {
     stopCleaner();
     stopAutoscan?.();
     await autoscan?.idle();
+    stopReanalysis?.();
+    await reanalysis.idle();
     stopChartAlertWatcher();
     await chartAlertWatcher.idle();
     stopWatcher?.();
