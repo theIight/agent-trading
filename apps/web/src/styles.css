@@ -592,6 +592,20 @@ button, input { font: inherit; color: inherit; }
 .settings-ctrl input.min-qty { width: 90px; padding: 2px 6px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 4px; }
 .min-qty-hint { font-size: 11px; line-height: 1.5; }
 .min-qty-hint .link-btn { padding: 0; font: inherit; color: var(--accent, #2962ff); background: none; border: 0; cursor: pointer; text-decoration: underline dotted; }
+/* Coin theo dõi order flow */
+.of-symbols { gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
+.of-symbols ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.of-sym { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.of-sym b { min-width: 84px; }
+.of-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.of-heat { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.of-state { color: var(--muted, #868993); }
+.of-state.running { color: #26a69a; }
+.of-state.error, .of-error { color: #ef5350; }
+.of-confirm { display: flex; flex-direction: column; gap: 6px; margin: 4px 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; }
+.of-confirm-actions { display: flex; gap: 6px; }
+.of-symbols input[type='text'] { flex: 1; min-width: 0; padding: 4px 6px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 4px; }
+.of-symbols .link-btn { padding: 0; font: inherit; color: var(--accent, #2962ff); background: none; border: 0; cursor: pointer; text-decoration: underline dotted; }
 .settings-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 4px; }
 .settings-foot .muted { font-size: 11px; }
 .settings-foot button { white-space: nowrap; }

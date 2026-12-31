@@ -11,6 +11,7 @@ import {
 } from '../chart/displaySettings.ts';
 import { defaultHeatStops } from '../overlays/orderflowStyle.ts';
 import { useAppStore } from '../store/useAppStore.ts';
+import { OrderflowSymbolsSection } from './OrderflowSymbolsSection.tsx';
 import { useBookHeatmapStore } from '../store/useBookHeatmapStore.ts';
 import { useChartSettingsStore } from '../store/useChartSettingsStore.ts';
 
@@ -199,6 +200,7 @@ export function SettingsButton() {
             <span>Rút gọn nhãn mức giá (KC, HT, TP)</span>
             <input type="checkbox" checked={settings.compactLevels} onChange={e => update({ compactLevels: e.target.checked })} />
           </label>
+          <OrderflowSymbolsSection />
           <div className="settings-foot">
             <span className="muted">Ngưỡng đột biến chỉ đổi phần vẽ trên chart (agent dùng ngưỡng server).</span>
             <button type="button" className="chip ghost" onClick={reset}>

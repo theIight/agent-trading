@@ -53,8 +53,4 @@ export class HeatColumnStore {
       .all(symbol, from, to) as { t: number; n: number; shift: number; data: Buffer }[];
     return rows.map(r => ({ t: r.t, n: r.n, shift: r.shift, data: decodeHeatCells(r.data) }));
   }
-
-  prune(symbol: string, now: number): void {
-    this.db.prepare('DELETE FROM book_heat_cols WHERE symbol = ? AND t < ?').run(symbol, now - this.retainH * 3600);
-  }
 }

@@ -106,9 +106,9 @@ export class ChartAlertWatcher {
     for (const sym of [...this.lastPrices.keys()]) if (!neededSymbols.has(sym)) this.lastPrices.delete(sym);
     if (!this.opts.priceFeed) return;
 
-    // Huỷ symbol không còn alert
+    // Huỷ symbol không còn alert hoặc không còn nguồn realtime (coin vừa bị tắt order flow)
     for (const [sym, off] of this.feeds.entries()) {
-      if (!neededSymbols.has(sym)) {
+      if (!neededSymbols.has(sym) || !this.opts.priceFeed.has(sym)) {
         off();
         this.feeds.delete(sym);
       }

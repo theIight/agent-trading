@@ -28,7 +28,7 @@ import { ClaudeCodeRunner } from './runner/claudeCodeRunner.ts';
 import type { AgentRunner } from './runner/types.ts';
 import { BinanceOrderflow } from './orderflow/binanceOrderflow.ts';
 import { HeatColumnStore } from './orderflow/heatStore.ts';
-import { BookCollector } from './orderflow/collector.ts';
+import { OrderflowRegistry } from './orderflow/registry.ts';
 import { LiquidationCollector } from './liquidation/collector.ts';
 import { LiquidationService } from './liquidation/service.ts';
 import { parseLeverage } from './liquidation/model.ts';
@@ -52,6 +52,7 @@ import { registerReanalysisRoutes } from './routes/reanalysis.ts';
 import { SetupHistoryRepo } from './alerts/setupHistoryRepo.ts';
 import { RefinedTradeRepo } from './alerts/refinedTradeRepo.ts';
 import { registerChartAlertRoutes } from './routes/chartAlerts.ts';
+import { registerOrderflowSymbolRoutes } from './routes/orderflowSymbols.ts';
 import { registerSetupRoutes } from './routes/setups.ts';
 import { registerAutoscanRoutes } from './routes/autoscan.ts';
 import { AutoscanRepo } from './autoscan/autoscanRepo.ts';
@@ -131,65 +132,68 @@ export async function buildApp(deps: AppDeps = {}) {
         ? new AgyRunner({ agyBin: cfg.agyBin, model: cfg.agyModel, timeoutMs: cfg.agyTimeoutMs, env: mcpEnv, root: ROOT, serverUrl })
         : new ClaudeCodeRunner({ claudeBin: cfg.claudeBin, model: cfg.agentModel, timeoutMs: cfg.agentTimeoutMs, env: mcpEnv }),
     );
-  const collectors =
+  const orderflowRegistry =
     deps.orderflow === false
-      ? []
-      : cfg.orderflowBinanceSymbols.map(
-          symbol =>
-            new BookCollector({
-              symbol,
-              sourceSymbol: cfg.orderflowSources[symbol]?.symbol ?? symbol,
-              market: cfg.orderflowSources[symbol]?.market ?? 'spot',
-              db,
-              bucket: cfg.orderflowBuckets[symbol] ?? 10,
-              sampleRangePct: cfg.orderflowSampleRangePctBySymbol[symbol] ?? cfg.orderflowSampleRangePct,
-              sampleSec: cfg.orderflowSampleSec,
-              retainH: cfg.orderflowHeatmapSymbols.includes(symbol) ? cfg.orderflowHeatmapRetainH : cfg.orderflowRetainH,
-              resyncMin: cfg.orderflowResyncMinBySymbol[symbol] ?? cfg.orderflowResyncMin,
-              edgeResyncPct: cfg.orderflowEdgeResyncPct,
-              edgeResyncMinSec: cfg.orderflowEdgeResyncMinSec,
-              bigTradeQty: cfg.orderflowBigTrade[symbol] ?? Number.POSITIVE_INFINITY,
-              log: msg => console.log(msg),
-            }),
-        );
+      ? null
+      : new OrderflowRegistry({
+          db,
+          defaults: cfg.orderflowBinanceSymbols,
+          max: cfg.orderflowMaxSymbols,
+          sources: cfg.orderflowSources,
+          buckets: cfg.orderflowBuckets,
+          bigTrade: cfg.orderflowBigTrade,
+          absorb: cfg.orderflowAbsorb,
+          wallMin: cfg.orderflowWallMin,
+          sampleSec: cfg.orderflowSampleSec,
+          sampleRangePct: cfg.orderflowSampleRangePct,
+          sampleRangePctBySymbol: cfg.orderflowSampleRangePctBySymbol,
+          resyncMin: cfg.orderflowResyncMin,
+          resyncMinBySymbol: cfg.orderflowResyncMinBySymbol,
+          edgeResyncPct: cfg.orderflowEdgeResyncPct,
+          edgeResyncMinSec: cfg.orderflowEdgeResyncMinSec,
+          retainH: cfg.orderflowRetainH,
+          heatmapRetainH: cfg.orderflowHeatmapRetainH,
+          heatmapDefaults: cfg.orderflowHeatmapSymbols,
+          log: msg => console.log(msg),
+        });
   // Phần tính nặng của /levels chạy trong worker thread (DB thật mới dùng được: worker mở file riêng, chỉ đọc).
   const liveWorker =
-    collectors.length && cfg.orderflowWorker && deps.orderflowWorker !== false && !deps.db
+    orderflowRegistry && cfg.orderflowWorker && deps.orderflowWorker !== false && !deps.db
       ? new LiveWorkerClient({
-          data: {
+          data: () => ({
             dbPath: path.resolve(fromRoot(cfg.dbPath)),
             orderflowDbPath: path.resolve(fromRoot(cfg.orderflowDbPath)),
-            symbols: collectors.map(c => c.symbol),
-            sources: cfg.orderflowSources,
-            buckets: cfg.orderflowBuckets,
-            absorptionQty: cfg.orderflowAbsorb,
-            wallMin: cfg.orderflowWallMin,
-          },
+            symbols: Object.keys(orderflowRegistry.collectors),
+            sources: orderflowRegistry.sources,
+            buckets: orderflowRegistry.buckets,
+            absorptionQty: orderflowRegistry.absorb,
+            wallMin: orderflowRegistry.wallMin,
+          }),
           log: msg => app.log.warn(msg),
         })
       : null;
-  const binanceOrderflow = collectors.length
+  const binanceOrderflow = orderflowRegistry
     ? new BinanceOrderflow({
         ...(liveWorker ? { liveRunner: liveWorker } : {}),
         log: msg => app.log.warn(msg),
-        collectors: Object.fromEntries(collectors.map(c => [c.symbol, c])),
-        sources: cfg.orderflowSources,
-        buckets: cfg.orderflowBuckets,
-        absorptionQty: cfg.orderflowAbsorb,
-        wallMin: cfg.orderflowWallMin,
+        collectors: orderflowRegistry.collectors,
+        sources: orderflowRegistry.sources,
+        buckets: orderflowRegistry.buckets,
+        absorptionQty: orderflowRegistry.absorb,
+        wallMin: orderflowRegistry.wallMin,
         offsets: cfg.orderflowOffsets,
-        heatmapSymbols: cfg.orderflowHeatmapSymbols,
+        heatmapSymbols: () => orderflowRegistry.heatmapSymbols(),
         heatStore: new HeatColumnStore(db, cfg.orderflowHeatmapRetainH),
         chartCandles: symbol => klines.getKlines({ symbol, tf: '1m', limit: 1440, closedOnly: true }).then(r => r.candles),
       })
     : undefined;
-  for (const c of collectors) c.start();
+  orderflowRegistry?.start();
   // Cột heatmap 5 phút: ghi dần cả khi không ai mở chart.
-  const persistHeat = () => {
-    for (const s of binanceOrderflow?.heatmapSymbols ?? [])
+  const persistHeat = (only?: string) => {
+    for (const s of (binanceOrderflow?.heatmapSymbols ?? []).filter(x => !only || x === only))
       binanceOrderflow?.persistHeatCols(s).catch((err: Error) => app.log.warn(`[orderflow] ${s}: ghi cột heatmap lỗi: ${err.message}`));
   };
-  const heatTimer = binanceOrderflow ? setInterval(persistHeat, 60_000) : null;
+  const heatTimer = binanceOrderflow ? setInterval(() => persistHeat(), 60_000) : null;
 
   const liqCollectors =
     deps.orderflow === false
@@ -327,9 +331,9 @@ export async function buildApp(deps: AppDeps = {}) {
           beforeSend: notifier ? () => notifier.idle() : undefined,
           // Đường nhanh: giá khớp của collector order flow Binance (giá nguồn − basis).
           priceFeed:
-            binanceOrderflow && collectors.length
+            binanceOrderflow && orderflowRegistry
               ? new CollectorPriceFeed({
-                  sources: Object.fromEntries(collectors.map(c => [c.symbol, c])),
+                  sources: orderflowRegistry.collectors,
                   basisOf: async (symbol, nowSec) => (await binanceOrderflow.basisFn(symbol, nowSec)).current,
                   log: msg => app.log.warn(msg),
                 })
@@ -342,9 +346,9 @@ export async function buildApp(deps: AppDeps = {}) {
   // Alert giá thủ công trên biểu đồ (chuột phải)
   const chartAlertRepo = new ChartAlertRepo(db);
   const chartPriceFeed =
-    binanceOrderflow && collectors.length
+    binanceOrderflow && orderflowRegistry
       ? new CollectorPriceFeed({
-          sources: Object.fromEntries(collectors.map(c => [c.symbol, c])),
+          sources: orderflowRegistry.collectors,
           basisOf: async (symbol, nowSec) => (await binanceOrderflow.basisFn(symbol, nowSec)).current,
           log: msg => app.log.warn(msg),
         })
@@ -363,9 +367,30 @@ export async function buildApp(deps: AppDeps = {}) {
   registerChartAlertRoutes(app, chartAlertRepo, chartAlertWatcher);
   registerSetupRoutes(app, setupHistoryRepo, refinedTradeRepo);
 
+  // Bật / tắt coin order flow lúc đang chạy: bỏ cache, dựng lại worker, gắn lại giá realtime cho alert.
+  const reanalysisRepo = new ReanalysisRepo(db);
+  if (orderflowRegistry) {
+    orderflowRegistry.subscribe((symbol, change) => {
+      // Vừa bật heatmap: dựng ngay từ mẫu còn giữ, không chờ lượt ghi kế tiếp.
+      if (change === 'heatmap') return persistHeat(symbol);
+      binanceOrderflow?.forget(symbol);
+      liveWorker?.refresh();
+      watcher?.refreshFeeds();
+      chartAlertWatcher.refreshFeeds();
+    });
+    const inUse = db.prepare(`SELECT 1 FROM analyses WHERE status = 'RUNNING' AND symbol = ? AND orderflow_source = 'binance' LIMIT 1`);
+    registerOrderflowSymbolRoutes(app, orderflowRegistry, {
+      max: cfg.orderflowMaxSymbols,
+      retainH: cfg.orderflowRetainH,
+      watchesOf: symbol =>
+        reanalysisRepo.byStatus('ARMED').filter(w => w.symbol === symbol && repo.get(w.analysisId)?.orderflowSource === 'binance').length,
+      inUse: symbol => inUse.get(symbol) !== undefined,
+    });
+  }
+
   // Nút "Canh & phân tích lại" của kết quả Đứng ngoài.
   const reanalysis = new ReanalysisWatcher({
-    repo: new ReanalysisRepo(db),
+    repo: reanalysisRepo,
     analyses: service,
     getRecord: id => repo.get(id),
     klines,
@@ -492,7 +517,7 @@ export async function buildApp(deps: AppDeps = {}) {
     await stopBot?.();
     await snapshotter?.close();
     if (heatTimer) clearInterval(heatTimer);
-    for (const c of collectors) c.stop();
+    await orderflowRegistry?.stop();
     await liveWorker?.close();
     for (const c of liqCollectors) c.stop();
     liquidation?.stop();

@@ -86,15 +86,6 @@ describe('cột heatmap 5 phút lưu DB', () => {
     expect(count('XAUUSD')).toBe(0);
   });
 
-  it('xoá cột quá hạn giữ', async () => {
-    const now = { v: NOW };
-    const { of, store } = make(now, series(NOW - 3 * HOUR, NOW + 3 * HOUR), { retainH: 2 });
-    await of.persistHeatCols('BTCUSDT');
-    now.v = NOW + 2 * HOUR;
-    await of.persistHeatCols('BTCUSDT');
-    expect(store.read('BTCUSDT', 0, now.v)[0]!.t).toBe(NOW);
-  });
-
   it('khung 1h xem quá 24h; cột đang chạy từ mẫu thô; bản tăng dần khớp bản dựng mới; 1m vẫn ≤ 12h', async () => {
     const now = { v: NOW + 1830 };
     const book = series(NOW - 72 * HOUR, NOW + 3 * HOUR);

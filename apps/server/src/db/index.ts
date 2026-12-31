@@ -193,6 +193,18 @@ const MAIN_MIGRATIONS: string[] = [
    );`,
   `CREATE INDEX IF NOT EXISTS idx_reanalysis_watches_status ON reanalysis_watches(status);`,
   `CREATE INDEX IF NOT EXISTS idx_reanalysis_watches_analysis ON reanalysis_watches(analysis_id);`,
+  // Coin theo dõi order flow chọn trên UI (ghi đè danh sách env) + ngưỡng tự đo (NULL = chưa đo).
+  `CREATE TABLE IF NOT EXISTS orderflow_symbols (
+     symbol TEXT PRIMARY KEY,
+     enabled INTEGER NOT NULL,
+     bucket REAL,
+     big_trade REAL,
+     absorb REAL,
+     wall_min REAL,
+     calibrated_at INTEGER,
+     created_at INTEGER NOT NULL,
+     updated_at INTEGER NOT NULL
+   );`,
 ];
 
 // Dữ liệu order flow tạm thời (giữ vài chục giờ, ghi liên tục) nằm ở file riêng, gắn vào kết nối chính bằng
@@ -308,6 +320,8 @@ export function openDb(dbPath: string, opts: OpenDbOptions = {}): Db {
   addColumnIfMissing(db, 'reanalysis_watches', 'auto_continue', 'INTEGER NOT NULL DEFAULT 0');
   addColumnIfMissing(db, 'reanalysis_watches', 'run_no', 'INTEGER NOT NULL DEFAULT 1');
   addColumnIfMissing(db, 'reanalysis_watches', 'not_before', 'INTEGER');
+  // Heatmap sổ lệnh theo coin; NULL = theo ORDERFLOW_HEATMAP_SYMBOLS.
+  addColumnIfMissing(db, 'orderflow_symbols', 'heatmap', 'INTEGER');
   // Alert giá thủ công: lúc đặt / dời mức + nến 1m cuối đã kiểm (canh theo nến).
   addColumnIfMissing(db, 'chart_alerts', 'armed_at', 'INTEGER');
   addColumnIfMissing(db, 'chart_alerts', 'checked_until', 'INTEGER');
